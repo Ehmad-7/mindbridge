@@ -35,12 +35,18 @@ const ChatGPTAdapter = {
   to the extension.
   ====================================== */
 
+  currentConversationId() {
+
+    return location.pathname.match(
+      /\/c\/([\w-]+)/
+    )?.[1] || null
+
+  },
+
   async currentRequest() {
 
     const conversationId =
-      location.pathname.match(
-        /\/c\/([\w-]+)/
-      )?.[1]
+      this.currentConversationId()
 
     if (!conversationId)
       return null

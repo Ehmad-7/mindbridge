@@ -100,8 +100,17 @@ Nothing runs on sites without an adapter.
         adapter.matchesRequest(url)
       ) {
 
+        // Only the conversation open in this tab: background
+        // fetches of other chats (prefetch, sidebar) are ignored
         parse(response.clone(), url)
-          .then(chat => chat && sendChatToExtension(chat))
+          .then(chat => {
+
+            if (
+              chat &&
+              chat.conversationId === adapter.currentConversationId()
+            ) sendChatToExtension(chat)
+
+          })
 
       }
 

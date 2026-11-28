@@ -1,115 +1,230 @@
-window.MindBridgeStorage = {
+/* =========================================
+MindBridge storage
 
-  // Serializes writes so concurrent captures
-  // can't overwrite each other (get -> set race).
+Reads (getChats) may run anywhere.
+WRITES run only in the service worker, so
+there is exactly one serialized write queue:
+popup and content scripts send messages to
+it instead of writing directly.
+
+Deleted conversations are remembered as
+tombstones ("platform:conversationId" ->
+deletedAt) and are never auto-captured
+again; only an explicit import restores them.
+========================================= */
+
+globalThis.MindBridgeStorage = {
+
+  CHATS_KEY: "mindbridge_chats",
+
+  DELETED_KEY: "mindbridge_deleted",
+
   _queue: Promise.resolve(),
 
-  /* =====================================
-  Get Chats
-  ====================================== */
+  keyOf(chat) {
 
-  async getChats() {
-
-    const result =
-
-      await chrome.storage.local.get(
-        "mindbridge_chats"
-      )
-
-    return (
-      result.mindbridge_chats
-      || []
-    )
+    return `${chat.platform}:${chat.conversationId}`
 
   },
 
   /* =====================================
-  Save Chats
+  Get Chats (read-only, any context)
   ====================================== */
 
-  async saveChats(chats) {
+  async getChats() {
 
-    await chrome.storage.local.set({
+    return (await this._readState()).chats
 
-      mindbridge_chats:
-        chats
+  },
+
+  async _readState() {
+
+    const result =
+      await chrome.storage.local.get([
+        this.CHATS_KEY,
+        this.DELETED_KEY
+      ])
+
+    const chats = result[this.CHATS_KEY]
+
+    const deleted = result[this.DELETED_KEY]
+
+    return {
+
+      chats:
+        Array.isArray(chats) ? chats : [],
+
+      deleted:
+        deleted && typeof deleted === "object" ? deleted : {}
+
+    }
+
+  },
+
+  /* =====================================
+  Serialized read-modify-write. chats and
+  tombstones are read and written together
+  in one step, so no write can be based on
+  a stale read made before another write.
+  ====================================== */
+
+  _write(mutate) {
+
+    const run =
+
+      this._queue.then(async () => {
+
+        const state =
+          await this._readState()
+
+        const result =
+          mutate(state) || {}
+
+        if (result.changed !== false)
+          await chrome.storage.local.set({
+            [this.CHATS_KEY]: state.chats,
+            [this.DELETED_KEY]: state.deleted
+          })
+
+        return result
+
+      })
+
+    // a failed write must not block later writes
+    this._queue =
+      run.catch(() => {})
+
+    return run
+
+  },
+
+  /* =====================================
+  Capture save: insert or update, unless
+  the conversation was deleted by the user
+  ====================================== */
+
+  addChat(chat) {
+
+    return this._write(state => {
+
+      const key = this.keyOf(chat)
+
+      if (state.deleted[key]) {
+
+        console.log(
+          "MindBridge: deleted conversation not re-captured"
+        )
+
+        return { saved: false, deleted: true, changed: false }
+
+      }
+
+      const index =
+        state.chats.findIndex(
+          existing => this.keyOf(existing) === key
+        )
+
+      if (index >= 0)
+        state.chats[index] = chat
+      else
+        state.chats.push(chat)
+
+      return { saved: true }
 
     })
 
   },
 
   /* =====================================
-  Clear Chats
+  Delete one conversation (all stored
+  copies of it) and tombstone it
   ====================================== */
 
-  async clearChats() {
+  deleteChat(platform, conversationId) {
 
-    await chrome.storage.local.remove(
-      "mindbridge_chats"
-    )
+    return this._write(state => {
+
+      const key =
+        this.keyOf({ platform, conversationId })
+
+      const before = state.chats.length
+
+      state.chats =
+        state.chats.filter(
+          chat => this.keyOf(chat) !== key
+        )
+
+      state.deleted[key] = Date.now()
+
+      return { removed: before - state.chats.length }
+
+    })
 
   },
 
   /* =====================================
-  Add Chat (insert, or update the existing
-  copy so new messages are not dropped)
+  Clear Memory: remove all, tombstone all
   ====================================== */
 
-  addChat(chat) {
+  clearChats() {
 
-    const run =
+    return this._write(state => {
 
-      this._queue.then(async () => {
+      const now = Date.now()
 
-        const chats =
-          await this.getChats()
+      state.chats.forEach(chat => {
+        state.deleted[this.keyOf(chat)] = now
+      })
 
-        const index =
+      const removed = state.chats.length
 
-          chats.findIndex(
-            existing =>
+      state.chats = []
 
-              existing.conversationId
-              ===
-              chat.conversationId
+      return { removed }
 
-              &&
+    })
 
-              existing.platform
-              ===
-              chat.platform
-          )
+  },
 
-        if (index >= 0) {
+  /* =====================================
+  Explicit import: replaces stored chats
+  (existing behavior). Imported chats are
+  restored (tombstones lifted); chats it
+  displaces are tombstoned like a delete.
+  Unrelated tombstones are untouched.
+  ====================================== */
 
-          chats[index] = chat
+  importChats(chats) {
 
-          console.log(
-            "Universal chat updated"
-          )
+    return this._write(state => {
 
-        }
+      // de-duplicate by identity; last copy wins
+      const imported = new Map()
 
-        else {
+      chats.forEach(chat =>
+        imported.set(this.keyOf(chat), chat)
+      )
 
-          chats.push(chat)
+      const now = Date.now()
 
-          console.log(
-            "Universal chat saved"
-          )
+      state.chats.forEach(chat => {
 
-        }
+        const key = this.keyOf(chat)
 
-        await this.saveChats(
-          chats
-        )
+        if (!imported.has(key))
+          state.deleted[key] = now
 
       })
 
-    this._queue =
-      run.catch(() => {})
+      imported.forEach((chat, key) => {
+        delete state.deleted[key]
+      })
 
-    return run
+      state.chats = [...imported.values()]
+
+      return { imported: state.chats.length }
+
+    })
 
   }
 

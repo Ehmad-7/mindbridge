@@ -33,12 +33,18 @@ const ClaudeAdapter = {
   generic page script)
   ====================================== */
 
+  currentConversationId() {
+
+    return location.pathname.match(
+      /\/chat\/([^/?#]+)/
+    )?.[1] || null
+
+  },
+
   currentRequest() {
 
     const conversationId =
-      location.pathname.match(
-        /\/chat\/([^/?#]+)/
-      )?.[1]
+      this.currentConversationId()
 
     if (!conversationId)
       return null

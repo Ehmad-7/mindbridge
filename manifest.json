@@ -43,7 +43,6 @@
         "https://claude.ai/*"
       ],
       "js": [
-        "src/memory/storage.js",
         "src/memory/schema.js",
         "src/content/content-script.js"
       ],

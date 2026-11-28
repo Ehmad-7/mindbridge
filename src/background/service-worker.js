@@ -1,5 +1,8 @@
 console.log('MindBridge extension running');
 
+// The only place MindBridge storage is written
+importScripts("../memory/storage.js");
+
 /* =========================================
 Inject capture into already-open tabs.
 
@@ -74,21 +77,80 @@ chrome.runtime.onInstalled.addListener(() => {
 })
 
 /* =========================================
-Popup fallback: tab has no live capture
-(e.g. extension was disabled and re-enabled)
+Message handlers (single listener)
+
+STORE_CHAT comes from content scripts.
+Everything else is popup-only: a web page
+can only reach a content script, so it can
+never delete, clear, import or inject.
 ========================================= */
+
+const isValidChat = (chat) =>
+
+  chat &&
+  typeof chat.platform === "string" &&
+  typeof chat.conversationId === "string" &&
+  chat.conversationId.length > 0 &&
+  Array.isArray(chat.messages)
+
+const storage = globalThis.MindBridgeStorage
+
+const handlers = {
+
+  MINDBRIDGE_STORE_CHAT: (message) => {
+
+    if (!isValidChat(message.chat))
+      throw new Error("invalid chat")
+
+    return storage.addChat(message.chat)
+
+  },
+
+  MINDBRIDGE_DELETE_CHAT: (message) =>
+    storage.deleteChat(
+      String(message.platform),
+      String(message.conversationId)
+    ),
+
+  MINDBRIDGE_CLEAR: () =>
+    storage.clearChats(),
+
+  MINDBRIDGE_IMPORT: (message) => {
+
+    if (!Array.isArray(message.chats) || !message.chats.every(isValidChat))
+      throw new Error("invalid import data")
+
+    return storage.importChats(message.chats)
+
+  },
+
+  MINDBRIDGE_INJECT_TAB: (message) =>
+    injectIntoTab(message.tabId)
+
+}
+
+const CONTENT_SCRIPT_TYPES =
+  new Set(["MINDBRIDGE_STORE_CHAT"])
 
 chrome.runtime.onMessage.addListener(
 
   (message, sender, sendResponse) => {
 
-    if (message?.type !== "MINDBRIDGE_INJECT_TAB")
+    const handler =
+      handlers[message?.type]
+
+    if (!handler) return
+
+    // sender.tab is set for content scripts, unset for the popup
+    if (sender.tab && !CONTENT_SCRIPT_TYPES.has(message.type))
       return
 
-    injectIntoTab(message.tabId).then(
-      () => sendResponse({ ok: true }),
-      error => sendResponse({ ok: false, error: error.message })
-    )
+    Promise.resolve()
+      .then(() => handler(message))
+      .then(
+        result => sendResponse({ ok: true, result }),
+        error => sendResponse({ ok: false, error: error?.message || String(error) })
+      )
 
     return true
 

@@ -183,3 +183,22 @@ Messages
   line-height: 1.5;
 
 }
+.chat-delete {
+
+  width: auto;
+
+  padding: 4px 10px;
+
+  margin-top: 8px;
+
+  font-size: 12px;
+
+  background: #3f1d1d;
+
+}
+
+.chat-delete:hover {
+
+  background: #7f1d1d;
+
+}

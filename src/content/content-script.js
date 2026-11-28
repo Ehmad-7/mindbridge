@@ -24,8 +24,10 @@ inserted into the page.
   )
 
   /* =========================================
-  Normalize + save an incoming chat
-  Returns the saved chat, or null
+  Normalize an incoming chat and hand it to
+  the service worker (the single writer).
+  Returns { chat } when saved, { deleted }
+  when the user deleted it, or {} otherwise.
   ========================================= */
 
   const handleIncomingChat =
@@ -44,15 +46,35 @@ inserted into the page.
           "MindBridge: skipped chat with no messages"
         )
 
-        return null
+        return {}
 
       }
 
-      await window
-        .MindBridgeStorage
-        .addChat(normalized)
+      // Only the conversation open in this tab (also covers
+      // page hooks from older versions that survive a reload)
+      if (!location.pathname.includes(normalized.conversationId)) {
 
-      return normalized
+        console.log(
+          "MindBridge: ignored a conversation that isn't open in this tab"
+        )
+
+        return {}
+
+      }
+
+      const response =
+        await chrome.runtime.sendMessage({
+          type: "MINDBRIDGE_STORE_CHAT",
+          chat: normalized
+        })
+
+      if (!response?.ok)
+        throw new Error(response?.error || "no response")
+
+      if (response.result?.deleted)
+        return { deleted: true }
+
+      return { chat: normalized }
 
     }
 
@@ -60,10 +82,10 @@ inserted into the page.
 
       console.log(
         "Storage error:",
-        error
+        error?.message
       )
 
-      return null
+      return {}
 
     }
 
@@ -111,12 +133,11 @@ inserted into the page.
 
     else if (type === "MINDBRIDGE_SYNC_RESULT") {
 
-      const chat =
+      resolveSync?.(
         payload
           ? await handleIncomingChat(payload)
-          : null
-
-      resolveSync?.(chat)
+          : {}
+      )
 
     }
 
@@ -138,7 +159,7 @@ inserted into the page.
       if (message?.type !== "MINDBRIDGE_SYNC")
         return
 
-      const done = (chat) => {
+      const done = ({ chat, deleted } = {}) => {
 
         clearTimeout(timer)
 
@@ -147,6 +168,7 @@ inserted into the page.
 
         sendResponse({
           synced: !!chat,
+          deleted: !!deleted,
           title: chat?.title,
           messages: chat?.messages.length || 0
         })
@@ -154,7 +176,7 @@ inserted into the page.
       }
 
       const timer =
-        setTimeout(() => done(null), 8000)
+        setTimeout(() => done(), 8000)
 
       resolveSync = done
 

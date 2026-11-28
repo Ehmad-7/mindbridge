@@ -163,6 +163,31 @@ const renderChats = (
       }
     )
 
+    const deleteButton =
+      document.createElement(
+        "button"
+      )
+
+    deleteButton.className =
+      "chat-delete"
+
+    deleteButton.innerText =
+      "Delete"
+
+    deleteButton.addEventListener(
+      "click",
+      (event) => {
+
+        // don't open the conversation
+        event.stopPropagation()
+
+        deleteChat(chat, card)
+
+      }
+    )
+
+    card.appendChild(deleteButton)
+
     output.appendChild(card)
 
   })
@@ -188,6 +213,63 @@ const loadChats = async () => {
   renderChats(chats)
 
   return chats
+
+}
+
+/* =========================================
+Storage writes go through the service worker
+(single serialized writer)
+========================================= */
+
+const writeStorage = async (message) => {
+
+  const response =
+    await chrome.runtime.sendMessage(message)
+
+  if (!response?.ok)
+    throw new Error(response?.error || "no response")
+
+  return response.result
+
+}
+
+/* =========================================
+Delete one conversation
+========================================= */
+
+const deleteChat = async (chat, card) => {
+
+  try {
+
+    await writeStorage({
+      type: "MINDBRIDGE_DELETE_CHAT",
+      platform: chat.platform,
+      conversationId: chat.conversationId
+    })
+
+    card.remove()
+
+    const chats =
+      await loadChats()
+
+    showStatus(
+      `Deleted "${chat.title}" · ${chats.length} chats left`
+    )
+
+  }
+
+  catch (error) {
+
+    console.log(
+      "Delete error:",
+      error
+    )
+
+    showStatus(
+      "Delete failed"
+    )
+
+  }
 
 }
 
@@ -264,9 +346,13 @@ const syncActiveTab = async () => {
 
   }
 
-  return result?.synced
-    ? { synced: true, text: `Synced "${result.title}" (${result.messages} messages)` }
-    : { synced: false, text: "No open conversation to sync on this page" }
+  if (result?.synced)
+    return { synced: true, text: `Synced "${result.title}" (${result.messages} messages)` }
+
+  if (result?.deleted)
+    return { synced: false, text: "This conversation was deleted from MindBridge (import it to restore)" }
+
+  return { synced: false, text: "No open conversation to sync on this page" }
 
 }
 
@@ -476,18 +562,16 @@ document
 
                 )
 
-            await window
-              .MindBridgeStorage
-              .saveChats(
+            const result =
+              await writeStorage({
+                type: "MINDBRIDGE_IMPORT",
                 chats
-              )
+              })
 
-            renderChats(
-              chats
-            )
+            await loadChats()
 
             showStatus(
-              `${chats.length} chats imported`
+              `${result.imported} chats imported`
             )
 
           }
@@ -524,15 +608,33 @@ document
     "click",
     async () => {
 
-      await window
-        .MindBridgeStorage
-        .clearChats()
+      try {
 
-      output.innerHTML = ""
+        const result =
+          await writeStorage({
+            type: "MINDBRIDGE_CLEAR"
+          })
 
-      showStatus(
-        "Memory cleared"
-      )
+        await loadChats()
+
+        showStatus(
+          `Memory cleared · ${result.removed} conversations won't be re-captured`
+        )
+
+      }
+
+      catch (error) {
+
+        console.log(
+          "Clear error:",
+          error
+        )
+
+        showStatus(
+          "Clear failed"
+        )
+
+      }
 
     }
   )

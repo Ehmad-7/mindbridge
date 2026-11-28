@@ -45,24 +45,42 @@ const ChatGPTAdapter = {
     if (!conversationId)
       return null
 
-    const session =
+    const sessionResponse =
       await fetch("/api/auth/session")
-        .then(response => response.json())
 
-    if (!session?.accessToken)
-      return null
+    if (!sessionResponse.ok)
+      throw new Error(
+        `session request failed (HTTP ${sessionResponse.status})`
+      )
+
+    const accessToken =
+      (await sessionResponse.json())?.accessToken
+
+    if (!accessToken)
+      throw new Error(
+        "no session token (signed out?)"
+      )
+
+    const headers = {
+      Authorization:
+        `Bearer ${accessToken}`
+    }
+
+    // Team/Enterprise workspaces scope conversations by account
+    const accountId =
+      document.cookie.match(
+        /(?:^|;\s*)_account=([0-9a-f-]{36})(?:;|$)/
+      )?.[1]
+
+    if (accountId)
+      headers["ChatGPT-Account-Id"] = accountId
 
     return {
 
       url:
         `/backend-api/conversation/${conversationId}`,
 
-      init: {
-        headers: {
-          Authorization:
-            `Bearer ${session.accessToken}`
-        }
-      }
+      init: { headers }
 
     }
 

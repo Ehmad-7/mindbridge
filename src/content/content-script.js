@@ -24,8 +24,15 @@ async (chat) => {
         .MindBridgeSchema
         .normalizeChats([chat])
 
-    if (!normalized?.messages.length)
+    if (!normalized?.messages.length) {
+
+      console.log(
+        "MindBridge: skipped chat with no messages"
+      )
+
       return null
+
+    }
 
     await window
       .MindBridgeStorage

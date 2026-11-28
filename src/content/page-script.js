@@ -137,22 +137,49 @@ Nothing runs on sites without an adapter.
           request.init
         )
 
-      return response.ok
-        ? await parse(response, request.url)
-        : null
+      if (!response.ok) {
+
+        console.log(
+          `MindBridge ${adapter.name} sync failed: HTTP ${response.status}`
+        )
+
+        return null
+
+      }
+
+      const chat =
+        await parse(response, request.url)
+
+      if (!chat)
+        console.log(
+          `MindBridge ${adapter.name} sync: response had no parsable messages`
+        )
+
+      return chat
 
     }
 
     catch (error) {
 
+      // message only: never log request headers (auth token)
       console.log(
-        `${adapter.name} sync error:`,
-        error
+        `MindBridge ${adapter.name} sync failed:`,
+        error?.message
       )
 
       return null
 
     }
+
+  }
+
+  const syncAndSave = async () => {
+
+    const chat =
+      await syncCurrent()
+
+    if (chat)
+      sendChatToExtension(chat)
 
   }
 
@@ -174,24 +201,33 @@ Nothing runs on sites without an adapter.
     }
   )
 
-  // One sync after page load
-  const syncOnLoad = () =>
-    setTimeout(async () => {
+  // One sync after page load, then again whenever the SPA
+  // switches conversation (the URL path changes without a reload)
+  let lastPath = location.pathname
 
-      const chat =
-        await syncCurrent()
+  const startSync = () => {
 
-      if (chat)
-        sendChatToExtension(chat)
+    setTimeout(syncAndSave, 3000)
 
-    }, 3000)
+    setInterval(() => {
+
+      if (location.pathname === lastPath)
+        return
+
+      lastPath = location.pathname
+
+      setTimeout(syncAndSave, 1500)
+
+    }, 1000)
+
+  }
 
   if (document.readyState === "complete")
-    syncOnLoad()
+    startSync()
   else
     window.addEventListener(
       "load",
-      syncOnLoad,
+      startSync,
       { once: true }
     )
 

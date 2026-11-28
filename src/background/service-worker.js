@@ -117,12 +117,20 @@ const handlers = {
 
   MINDBRIDGE_IMPORT: (message) => {
 
-    if (!Array.isArray(message.chats) || !message.chats.every(isValidChat))
+    // Never replace memory with nothing or with malformed data
+    if (
+      !Array.isArray(message.chats) ||
+      !message.chats.length ||
+      !message.chats.every(isValidChat)
+    )
       throw new Error("invalid import data")
 
     return storage.importChats(message.chats)
 
   },
+
+  MINDBRIDGE_MIGRATE: () =>
+    storage.migrate(),
 
   MINDBRIDGE_INJECT_TAB: (message) =>
     injectIntoTab(message.tabId)

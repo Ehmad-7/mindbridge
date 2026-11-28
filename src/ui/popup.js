@@ -12,12 +12,35 @@ const status =
 Show Status
 ========================================= */
 
+// Bumped on every status change, so a slow background
+// sync can tell whether the user acted in the meantime
+let statusVersion = 0
+
+// true while a single conversation is open (not the list)
+let viewingConversation = false
+
 const showStatus = (
   message
 ) => {
 
+  statusVersion++
+
   status.innerText =
     message
+
+}
+
+// Text-only element: untrusted chat text is never parsed as HTML
+const textElement = (tag, className, text) => {
+
+  const element =
+    document.createElement(tag)
+
+  element.className = className
+
+  element.textContent = text
+
+  return element
 
 }
 
@@ -29,6 +52,8 @@ const renderConversation =
 (chat) => {
 
   output.innerHTML = ""
+
+  viewingConversation = true
 
   const backButton =
     document.createElement(
@@ -42,15 +67,8 @@ const renderConversation =
     "click",
     async () => {
 
-      const chats =
-
-        await window
-          .MindBridgeStorage
-          .getChats()
-
-      renderChats(
-        chats
-      )
+      // same loading/normalization path as the main list
+      await loadChats()
 
     }
   )
@@ -82,17 +100,10 @@ const renderConversation =
       bubble.className =
         `message ${message.role}`
 
-      bubble.innerHTML = `
-
-        <div class="message-role">
-          ${message.role}
-        </div>
-
-        <div class="message-content">
-          ${message.content}
-        </div>
-
-      `
+      bubble.append(
+        textElement("div", "message-role", message.role),
+        textElement("div", "message-content", message.content)
+      )
 
       output.appendChild(
         bubble
@@ -110,6 +121,8 @@ Render Chat Cards
 const renderChats = (
   chats
 ) => {
+
+  viewingConversation = false
 
   if (!chats.length) {
 
@@ -133,24 +146,11 @@ const renderChats = (
     card.className =
       "chat-card"
 
-    card.innerHTML = `
-
-      <div class="chat-title">
-        ${chat.title}
-      </div>
-
-      <div class="chat-platform">
-        ${chat.platform}
-      </div>
-
-      <div class="chat-meta">
-
-        ${chat.messages.length}
-        messages
-
-      </div>
-
-    `
+    card.append(
+      textElement("div", "chat-title", chat.title),
+      textElement("div", "chat-platform", chat.platform),
+      textElement("div", "chat-meta", `${chat.messages.length} messages`)
+    )
 
     card.addEventListener(
       "click",
@@ -200,14 +200,45 @@ Load + render saved chats
 
 const loadChats = async () => {
 
+  let rawChats =
+    await window
+      .MindBridgeStorage
+      .getChats()
+
+  // Legacy chats without an ID would get a fresh random ID on
+  // every render (and so could never be deleted). Have the
+  // service worker persist stable IDs first.
+  if (rawChats.some(chat => !chat?.conversationId)) {
+
+    try {
+
+      await writeStorage({ type: "MINDBRIDGE_MIGRATE" })
+
+      rawChats =
+        await window
+          .MindBridgeStorage
+          .getChats()
+
+    }
+
+    catch (error) {
+
+      // render anyway; deleting such a chat reports failure
+      console.log(
+        "Migration error:",
+        error
+      )
+
+    }
+
+  }
+
   const chats =
 
     window
       .MindBridgeSchema
       .normalizeChats(
-        await window
-          .MindBridgeStorage
-          .getChats()
+        rawChats
       )
 
   renderChats(chats)
@@ -241,11 +272,23 @@ const deleteChat = async (chat, card) => {
 
   try {
 
-    await writeStorage({
-      type: "MINDBRIDGE_DELETE_CHAT",
-      platform: chat.platform,
-      conversationId: chat.conversationId
-    })
+    const result =
+      await writeStorage({
+        type: "MINDBRIDGE_DELETE_CHAT",
+        platform: chat.platform,
+        conversationId: chat.conversationId
+      })
+
+    // Nothing matched in storage: keep the card, don't pretend
+    if (!result?.removed) {
+
+      showStatus(
+        `Delete failed: "${chat.title}" was not found in storage`
+      )
+
+      return
+
+    }
 
     card.remove()
 
@@ -369,13 +412,23 @@ const initializePopup = async () => {
     `${chats.length} chats loaded · syncing…`
   )
 
+  const version = statusVersion
+
   const sync =
     await syncActiveTab()
 
+  // Refresh the list only if something was saved, and never
+  // pull the user out of an open conversation
+  if (sync.synced && !viewingConversation)
+    await loadChats()
+
+  // The user deleted/cleared/imported meanwhile: keep their status
+  if (statusVersion !== version)
+    return
+
+  // Fresh count, never the one read before the sync started
   const total =
-    sync.synced
-      ? (await loadChats()).length
-      : chats.length
+    (await window.MindBridgeStorage.getChats()).length
 
   showStatus(
     `${total} chats loaded · ${sync.text}`
@@ -520,6 +573,50 @@ document
   )
 
 /* =========================================
+Validate an import file (MindBridge export)
+Returns a problem description, or null
+========================================= */
+
+class ImportError extends Error {}
+
+const isNonEmptyString = (value) =>
+  typeof value === "string" && value.trim().length > 0
+
+const validateImport = (data) => {
+
+  if (!Array.isArray(data?.chats))
+    return "no \"chats\" list found (is this a MindBridge export?)"
+
+  if (!data.chats.length)
+    return "the file contains no conversations"
+
+  for (const [index, chat] of data.chats.entries()) {
+
+    const label = `conversation #${index + 1}`
+
+    if (!chat || typeof chat !== "object")
+      return `${label} is not an object`
+
+    if (!isNonEmptyString(chat.platform))
+      return `${label} has no platform`
+
+    if (!isNonEmptyString(chat.conversationId))
+      return `${label} has no conversationId`
+
+    if (!Array.isArray(chat.messages))
+      return `${label} has no messages list`
+
+    if (!chat.messages.every(m => typeof m?.role === "string" && typeof m?.content === "string"))
+      return `${label} has malformed messages`
+
+  }
+
+  // (duplicate identities are allowed; storage keeps the last copy)
+  return null
+
+}
+
+/* =========================================
 Handle Import
 ========================================= */
 
@@ -545,21 +642,28 @@ document
 
           try {
 
-            const importedData =
+            let importedData
 
-              JSON.parse(
-                e.target.result
-              )
+            try {
+              importedData = JSON.parse(e.target.result)
+            } catch {
+              throw new ImportError("the file is not valid JSON")
+            }
+
+            // Validate BEFORE anything reaches storage: an invalid
+            // import must not change chats or tombstones
+            const problem =
+              validateImport(importedData)
+
+            if (problem)
+              throw new ImportError(problem)
 
             const chats =
 
               window
                 .MindBridgeSchema
                 .normalizeChats(
-
                   importedData.chats
-                  || []
-
                 )
 
             const result =
@@ -584,7 +688,9 @@ document
             )
 
             showStatus(
-              "Import failed"
+              error instanceof ImportError
+                ? `Import rejected: ${error.message}. Memory was not changed.`
+                : "Import failed. Memory was not changed."
             )
 
           }

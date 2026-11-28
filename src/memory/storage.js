@@ -77,10 +77,13 @@ globalThis.MindBridgeStorage = {
         const state =
           await this._readState()
 
+        const migrated =
+          this._migrate(state)
+
         const result =
           mutate(state) || {}
 
-        if (result.changed !== false)
+        if (migrated || result.changed !== false)
           await chrome.storage.local.set({
             [this.CHATS_KEY]: state.chats,
             [this.DELETED_KEY]: state.deleted
@@ -95,6 +98,42 @@ globalThis.MindBridgeStorage = {
       run.catch(() => {})
 
     return run
+
+  },
+
+  /* =====================================
+  Legacy chats (saved by very old versions)
+  may lack a conversationId. Give each one a
+  random ID ONCE and persist it, so it stays
+  stable and the chat can be deleted.
+  Runs inside the write queue only.
+  ====================================== */
+
+  _migrate(state) {
+
+    let changed = false
+
+    state.chats.forEach(chat => {
+
+      if (chat && !chat.conversationId) {
+
+        chat.conversationId =
+          `legacy-${crypto.randomUUID()}`
+
+        changed = true
+
+      }
+
+    })
+
+    return changed
+
+  },
+
+  // Explicit migration request (popup, before rendering legacy data)
+  migrate() {
+
+    return this._write(() => ({ changed: false }))
 
   },
 
@@ -154,6 +193,10 @@ globalThis.MindBridgeStorage = {
           chat => this.keyOf(chat) !== key
         )
 
+      // Always tombstone, even if nothing matched yet: a capture
+      // of this chat may still be queued behind this delete and
+      // must not resurrect it. The popup reports removed === 0
+      // as a failed delete and keeps the card.
       state.deleted[key] = Date.now()
 
       return { removed: before - state.chats.length }

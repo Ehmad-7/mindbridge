@@ -170,6 +170,110 @@ const renderChats = (
 }
 
 /* =========================================
+Load + render saved chats
+========================================= */
+
+const loadChats = async () => {
+
+  const chats =
+
+    window
+      .MindBridgeSchema
+      .normalizeChats(
+        await window
+          .MindBridgeStorage
+          .getChats()
+      )
+
+  renderChats(chats)
+
+  return chats
+
+}
+
+/* =========================================
+Sync the conversation open in the active tab
+========================================= */
+
+const SUPPORTED_HOSTS = [
+  "chatgpt.com",
+  "claude.ai"
+]
+
+const syncActiveTab = async () => {
+
+  const [tab] =
+    await chrome.tabs.query({
+      active: true,
+      currentWindow: true
+    })
+
+  // tab.url is only visible for hosts we have permission for
+  let host = ""
+
+  try {
+    host = new URL(tab?.url).hostname
+  } catch {}
+
+  const supported =
+    SUPPORTED_HOSTS.some(
+      h => host === h || host.endsWith(`.${h}`)
+    )
+
+  if (!supported)
+    return { synced: false, text: "Current page is not a supported AI chat" }
+
+  try {
+
+    const result =
+      await chrome.tabs.sendMessage(
+        tab.id,
+        { type: "MINDBRIDGE_SYNC" }
+      )
+
+    return result?.synced
+      ? { synced: true, text: `Synced "${result.title}" (${result.messages} messages)` }
+      : { synced: false, text: "No open conversation to sync on this page" }
+
+  }
+
+  catch {
+
+    // content script not present (tab opened before install/reload)
+    return { synced: false, text: "Refresh the AI page once to enable sync" }
+
+  }
+
+}
+
+/* =========================================
+On popup open: show saved chats, then sync
+========================================= */
+
+const initializePopup = async () => {
+
+  const chats =
+    await loadChats()
+
+  showStatus(
+    `${chats.length} chats loaded · syncing…`
+  )
+
+  const sync =
+    await syncActiveTab()
+
+  const total =
+    sync.synced
+      ? (await loadChats()).length
+      : chats.length
+
+  showStatus(
+    `${total} chats loaded · ${sync.text}`
+  )
+
+}
+
+/* =========================================
 Show Memory
 ========================================= */
 
@@ -181,23 +285,8 @@ document
     "click",
     async () => {
 
-      const rawChats =
-
-        await window
-          .MindBridgeStorage
-          .getChats()
-
       const chats =
-
-        window
-          .MindBridgeSchema
-          .normalizeChats(
-            rawChats
-          )
-
-      renderChats(
-        chats
-      )
+        await loadChats()
 
       showStatus(
         `${chats.length} chats loaded`
@@ -423,3 +512,8 @@ document
 
     }
   )
+/* =========================================
+Initialize
+========================================= */
+
+initializePopup()

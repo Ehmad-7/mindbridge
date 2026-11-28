@@ -1,52 +1,17 @@
-
-
 console.log(
   "MindBridge content script active"
 )
 
 /* =========================================
-Inject page script
+Page-world capture scripts are loaded by the
+manifest ("world": "MAIN", document_start),
+so no <script> injection is needed here.
+No text is ever inserted into the page.
 ========================================= */
 
-const injectPageScript =
-() => {
-
-  const scripts = [
-
-    "src/adapters/registry.js",
-
-    "src/adapters/chatgptAdapter.js",
-
-    "src/adapters/claudeAdapter.js",
-
-    "src/content/page-script.js"
-
-  ]
-
-  scripts.forEach(src => {
-
-    const script =
-      document.createElement(
-        "script"
-      )
-
-    script.src =
-      chrome.runtime.getURL(
-        src
-      )
-
-    script.onload =
-      () => script.remove()
-
-    document.documentElement
-      .appendChild(script)
-
-  })
-
-}
-
 /* =========================================
-Handle incoming chats
+Normalize + save an incoming chat
+Returns the saved chat, or null
 ========================================= */
 
 const handleIncomingChat =
@@ -54,9 +19,19 @@ async (chat) => {
 
   try {
 
+    const [normalized] =
+      window
+        .MindBridgeSchema
+        .normalizeChats([chat])
+
+    if (!normalized?.messages.length)
+      return null
+
     await window
-  .MindBridgeStorage
-  .addChat(chat)
+      .MindBridgeStorage
+      .addChat(normalized)
+
+    return normalized
 
   }
 
@@ -67,6 +42,8 @@ async (chat) => {
       error
     )
 
+    return null
+
   }
 
 }
@@ -75,132 +52,86 @@ async (chat) => {
 Listen from page script
 ========================================= */
 
-const initializeMessageListener =
-() => {
+let resolveSync = null
 
-  window.addEventListener(
+window.addEventListener(
 
-    "message",
+  "message",
 
-    async (event) => {
+  async (event) => {
 
-      if (
-        event.source !== window
-      ) return
+    if (
+      event.source !== window
+    ) return
 
-      const data =
-        event.data
+    const { type, payload } =
+      event.data || {}
 
-      if (
-        data.type !==
-        "MINDBRIDGE_SAVE_CHAT"
-      ) return
+    if (type === "MINDBRIDGE_SAVE_CHAT") {
 
       console.log(
         "Received chat from page:",
-        data.payload
+        payload?.title
       )
 
-      await handleIncomingChat(
-        data.payload
-      )
+      await handleIncomingChat(payload)
 
     }
 
-  )
+    else if (type === "MINDBRIDGE_SYNC_RESULT") {
 
-}
+      const chat =
+        payload
+          ? await handleIncomingChat(payload)
+          : null
+
+      resolveSync?.(chat)
+
+    }
+
+  }
+
+)
 
 /* =========================================
-Inject Memory
+Popup sync request -> page script
 ========================================= */
 
-const injectMemory =
-() => {
+chrome.runtime.onMessage.addListener(
 
-  try {
+  (message, sender, sendResponse) => {
 
-    const textarea =
-      document.querySelector(
-        "textarea"
-      )
-
-    if (!textarea) {
-
-      console.log(
-        "No textarea found"
-      )
-
+    if (message?.type !== "MINDBRIDGE_SYNC")
       return
 
+    const done = (chat) => {
+
+      clearTimeout(timer)
+
+      if (resolveSync === done)
+        resolveSync = null
+
+      sendResponse({
+        synced: !!chat,
+        title: chat?.title,
+        messages: chat?.messages.length || 0
+      })
+
     }
 
-    textarea.focus()
+    const timer =
+      setTimeout(() => done(null), 8000)
 
-    const memory =
+    resolveSync = done
 
-`User Memory:
-- User uses multiple AI models
-- User is building MindBridge
-- User wants AI portability`
-
-    const nativeSetter =
-
-      Object.getOwnPropertyDescriptor(
-        window.HTMLTextAreaElement
-          .prototype,
-        "value"
-      ).set
-
-    nativeSetter.call(
-      textarea,
-      memory
+    window.postMessage(
+      { type: "MINDBRIDGE_SYNC_REQUEST" },
+      location.origin
     )
 
-    textarea.dispatchEvent(
-
-      new Event(
-        "input",
-        {
-          bubbles: true
-        }
-      )
-
-    )
-
-    console.log(
-      "Memory injected"
-    )
+    // keep sendResponse open for the async reply
+    return true
 
   }
 
-  catch (error) {
-
-    console.log(
-      "Injection error:",
-      error
-    )
-
-  }
-
-}
-
-/* =========================================
-Initialize
-========================================= */
-
-const initializeMindBridge =
-() => {
-
-  injectPageScript()
-
-  initializeMessageListener()
-
-  setTimeout(
-    injectMemory,
-    4000
-  )
-
-}
-
-initializeMindBridge()
+)

@@ -1,5 +1,9 @@
 window.MindBridgeStorage = {
 
+  // Serializes writes so concurrent captures
+  // can't overwrite each other (get -> set race).
+  _queue: Promise.resolve(),
+
   /* =====================================
   Get Chats
   ====================================== */
@@ -47,49 +51,65 @@ window.MindBridgeStorage = {
   },
 
   /* =====================================
-  Add Chat
+  Add Chat (insert, or update the existing
+  copy so new messages are not dropped)
   ====================================== */
 
-  async addChat(chat) {
+  addChat(chat) {
 
-    const chats =
-      await this.getChats()
+    const run =
 
-    const exists =
+      this._queue.then(async () => {
 
-      chats.some(
-        existing =>
+        const chats =
+          await this.getChats()
 
-          existing.conversationId
-          ===
-          chat.conversationId
+        const index =
 
-          &&
+          chats.findIndex(
+            existing =>
 
-          existing.platform
-          ===
-          chat.platform
-      )
+              existing.conversationId
+              ===
+              chat.conversationId
 
-    if (exists) {
+              &&
 
-      console.log(
-        "Duplicate skipped"
-      )
+              existing.platform
+              ===
+              chat.platform
+          )
 
-      return
+        if (index >= 0) {
 
-    }
+          chats[index] = chat
 
-    chats.push(chat)
+          console.log(
+            "Universal chat updated"
+          )
 
-    await this.saveChats(
-      chats
-    )
+        }
 
-    console.log(
-      "Universal chat saved"
-    )
+        else {
+
+          chats.push(chat)
+
+          console.log(
+            "Universal chat saved"
+          )
+
+        }
+
+        await this.saveChats(
+          chats
+        )
+
+      })
+
+    this._queue =
+      run.catch(() => {})
+
+    return run
 
   }
 

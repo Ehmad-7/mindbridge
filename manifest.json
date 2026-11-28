@@ -14,39 +14,40 @@
   ],
 
   "host_permissions": [
-    "<all_urls>"
+    "https://chatgpt.com/*",
+    "https://claude.ai/*"
   ],
 
   "background": {
     "service_worker": "src/background/service-worker.js"
   },
 
-"content_scripts": [
-  {
-    "matches": ["<all_urls>"],
-"js": [
-  "src/memory/storage.js",
-  "src/memory/schema.js",
-  "src/adapters/registry.js",
-  "src/adapters/chatgptAdapter.js",
-  "src/adapters/claudeAdapter.js",
-  "src/content/content-script.js"
-]
-  }
-],
-
-  "web_accessible_resources": [
+  "content_scripts": [
     {
-      "resources": [
-        "src/content/page-script.js",
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://claude.ai/*"
+      ],
+      "js": [
         "src/adapters/registry.js",
         "src/adapters/chatgptAdapter.js",
-        "src/adapters/claudeAdapter.js"
+        "src/adapters/claudeAdapter.js",
+        "src/content/page-script.js"
       ],
-
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
       "matches": [
-        "<all_urls>"
-      ]
+        "https://chatgpt.com/*",
+        "https://claude.ai/*"
+      ],
+      "js": [
+        "src/memory/storage.js",
+        "src/memory/schema.js",
+        "src/content/content-script.js"
+      ],
+      "run_at": "document_start"
     }
   ],
 

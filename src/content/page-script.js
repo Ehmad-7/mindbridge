@@ -1,206 +1,198 @@
-console.log("MindBridge page script active");
-
 /* =========================================
-Send chat to extension
+MindBridge page script (MAIN world)
+
+Generic capture for every supported site:
+1. a fetch hook that parses conversation
+   responses the site loads itself, and
+2. an on-demand sync of the open
+   conversation (on load + from the popup).
+Adapters only declare which requests hold
+a conversation and how to parse them.
+Nothing runs on sites without an adapter.
 ========================================= */
 
-const sendChatToExtension = (chat) => {
-  window.postMessage({
-    type: "MINDBRIDGE_SAVE_CHAT",
+(() => {
 
-    payload: chat,
-  });
-};
+  const adapter =
+    window.MindBridgeAdapters?.getActive()
 
-/* =========================================
-Find Adapter
-========================================= */
-const getAdapter =
-(name) => {
+  if (!adapter) return
 
-  return window
-    .MindBridgeAdapters
-    .getAdapters()
-    .find(adapter =>
+  console.log(
+    "MindBridge capture active:",
+    adapter.name
+  )
 
-      adapter.name === name
+  const originalFetch = window.fetch
 
+  /* =========================================
+  Bridge to content script
+  ========================================= */
+
+  const post = (type, payload) => {
+
+    window.postMessage(
+      { type, payload },
+      location.origin
     )
 
-}
-/* =========================================
-ChatGPT Parser
-========================================= */
-
-/* =========================================
-Claude Parser
-========================================= */
-
-/* =========================================
-Fetch Interceptor
-========================================= */
-
-const originalFetch = window.fetch;
-
-window.fetch = async (...args) => {
-  const response = await originalFetch(...args);
-
-  try {
-    const request = args[0];
-
-    const url = typeof request === "string" ? request : request.url;
-
-    console.log("FETCH DETECTED:", url);
-
-    /* =====================================
-      CHATGPT
-      ====================================== */
-
-    if (url.includes("/conversation/")) {
-      const cloned = response.clone();
-
-      let data;
-
-      try {
-        data = await cloned.json();
-      } catch {
-        data = await cloned.text();
-      }
-
-      const universalChat = getAdapter(
-  "ChatGPT"
-)
-?.parseConversation(
-  data
-)
-
-      if (universalChat) {
-        console.log("CHATGPT CHAT:", universalChat);
-
-        sendChatToExtension(universalChat);
-      }
-    }
-
-    /* =====================================
-      CLAUDE INTERCEPT
-      ====================================== */
-
-    if (url.includes("chat_conversations") && url.includes("tree=True")) {
-      console.log("CLAUDE CONVERSATION DETECTED");
-
-      const cloned = response.clone();
-
-      let data;
-
-      try {
-        data = await cloned.json();
-      } catch {
-        data = await cloned.text();
-      }
-
-      console.log("CLAUDE RAW:", data);
-
-      const universalChat = getAdapter(
-  "Claude"
-)
-?.parseConversation(
-  data,
-  url
-)
-
-      if (universalChat) {
-        console.log("CLAUDE CHAT:", universalChat);
-
-        sendChatToExtension(universalChat);
-      }
-    }
-  } catch (error) {
-    console.log("Fetch interceptor error:", error);
   }
 
-  return response;
-};
+  const sendChatToExtension = (chat) => {
 
-/* =========================================
-WebSocket Detection
-========================================= */
+    console.log(
+      `${adapter.name} chat captured:`,
+      chat.title,
+      `(${chat.messages.length} messages)`
+    )
 
-const OriginalWebSocket = window.WebSocket;
+    post("MINDBRIDGE_SAVE_CHAT", chat)
 
-window.WebSocket = function (...args) {
-  console.log("WebSocket detected:", args[0]);
-
-  return new OriginalWebSocket(...args);
-};
-
-/* =========================================
-Direct Claude Fetch
-========================================= */
-
-const fetchClaudeConversation = async () => {
-  try {
-    if (!location.hostname.includes("claude.ai")) return;
-
-    const path = window.location.pathname;
-
-    console.log("CLAUDE PATH:", path);
-
-    const match = path.match(/chat\/(.+)/);
-
-    if (!match) {
-      console.log("No Claude conversation");
-
-      return;
-    }
-
-    const conversationId = match[1];
-
-    console.log("Claude Conversation ID:", conversationId);
-
-    const orgMatch = document.documentElement.innerHTML.match(
-      /"organization_uuid":"(.*?)"/,
-    );
-
-    if (!orgMatch) {
-      console.log("Organization ID not found");
-
-      return;
-    }
-
-    const organizationId = orgMatch[1];
-
-    console.log("Organization ID:", organizationId);
-
-    const endpoint = `/api/organizations/${organizationId}/chat_conversations/${conversationId}?tree=True&rendering_mode=messages&render_all_tools=true`;
-
-    console.log("FETCHING CLAUDE:", endpoint);
-
-    const response = await fetch(endpoint);
-
-    const data = await response.json();
-
-    console.log("CLAUDE RAW:", data);
-
-    const universalChat = getAdapter(
-  "Claude"
-)
-?.parseConversation(
-  data,
-  endpoint
-);
-
-    if (!universalChat) return;
-
-    console.log("CLAUDE CHAT:", universalChat);
-
-    sendChatToExtension(universalChat);
-  } catch (error) {
-    console.log("Claude direct fetch error:", error);
   }
-};
 
-/* =========================================
-Run Claude Fetch
-========================================= */
+  /* =========================================
+  Parse a conversation response
+  ========================================= */
 
-setTimeout(fetchClaudeConversation, 3000);
+  const parse = async (response, url) => {
+
+    try {
+
+      return adapter.parseConversation(
+        await response.json(),
+        url
+      )
+
+    }
+
+    catch {
+
+      // not JSON / not a conversation
+      return null
+
+    }
+
+  }
+
+  /* =========================================
+  Fetch Interceptor (non-blocking)
+  ========================================= */
+
+  window.fetch = async (...args) => {
+
+    const response =
+      await originalFetch(...args)
+
+    try {
+
+      const request = args[0]
+
+      const url =
+        request instanceof Request
+          ? request.url
+          : String(request)
+
+      if (
+        response.ok &&
+        adapter.matchesRequest(url)
+      ) {
+
+        parse(response.clone(), url)
+          .then(chat => chat && sendChatToExtension(chat))
+
+      }
+
+    }
+
+    catch (error) {
+
+      console.log(
+        "Fetch interceptor error:",
+        error
+      )
+
+    }
+
+    return response
+
+  }
+
+  /* =========================================
+  Sync the conversation open in this tab
+  ========================================= */
+
+  const syncCurrent = async () => {
+
+    try {
+
+      const request =
+        await adapter.currentRequest?.()
+
+      if (!request) return null
+
+      // originalFetch: the hook must not capture this a second time
+      const response =
+        await originalFetch(
+          request.url,
+          request.init
+        )
+
+      return response.ok
+        ? await parse(response, request.url)
+        : null
+
+    }
+
+    catch (error) {
+
+      console.log(
+        `${adapter.name} sync error:`,
+        error
+      )
+
+      return null
+
+    }
+
+  }
+
+  // Popup-triggered sync (relayed by the content script)
+  window.addEventListener(
+    "message",
+    async (event) => {
+
+      if (
+        event.source !== window ||
+        event.data?.type !== "MINDBRIDGE_SYNC_REQUEST"
+      ) return
+
+      post(
+        "MINDBRIDGE_SYNC_RESULT",
+        await syncCurrent()
+      )
+
+    }
+  )
+
+  // One sync after page load
+  const syncOnLoad = () =>
+    setTimeout(async () => {
+
+      const chat =
+        await syncCurrent()
+
+      if (chat)
+        sendChatToExtension(chat)
+
+    }, 3000)
+
+  if (document.readyState === "complete")
+    syncOnLoad()
+  else
+    window.addEventListener(
+      "load",
+      syncOnLoad,
+      { once: true }
+    )
+
+})()

@@ -15,47 +15,133 @@ const ChatGPTAdapter = {
   },
 
   /* =====================================
+  Which responses carry a conversation
+  ====================================== */
+
+  matchesRequest(url) {
+
+    return url.includes(
+      "/conversation/"
+    )
+
+  },
+
+  /* =====================================
+  Request for the conversation open in
+  this tab. ChatGPT doesn't reliably fetch
+  it client-side (e.g. on a direct load),
+  so we ask for it. The access token stays
+  in the page; it is never stored or sent
+  to the extension.
+  ====================================== */
+
+  async currentRequest() {
+
+    const conversationId =
+      location.pathname.match(
+        /\/c\/([\w-]+)/
+      )?.[1]
+
+    if (!conversationId)
+      return null
+
+    const session =
+      await fetch("/api/auth/session")
+        .then(response => response.json())
+
+    if (!session?.accessToken)
+      return null
+
+    return {
+
+      url:
+        `/backend-api/conversation/${conversationId}`,
+
+      init: {
+        headers: {
+          Authorization:
+            `Bearer ${session.accessToken}`
+        }
+      }
+
+    }
+
+  },
+
+  /* =====================================
   Parse Conversation
   ====================================== */
 
-  parseConversation(data) {
+  parseConversation(
+    data,
+    url
+  ) {
 
     if (!data?.mapping)
       return null
 
+    // Walk the active branch (current_node -> root) so
+    // edited/regenerated branches don't leak into memory.
+    const chain = []
+
+    let id = data.current_node
+
+    while (id && data.mapping[id]) {
+
+      chain.unshift(data.mapping[id])
+
+      id = data.mapping[id].parent
+
+    }
+
+    const nodes =
+      chain.length
+        ? chain
+        : Object.values(data.mapping)
+
     const messages = []
 
-    Object.values(
-      data.mapping
-    ).forEach(node => {
+    nodes.forEach(node => {
 
       const message =
         node.message
 
-      if (!message)
-        return
-
       const role =
-        message.author?.role
+        message?.author?.role
 
-      const parts =
-        message.content?.parts
+      // Conversation content only: skip system/tool
+      // nodes and hidden context messages
+      if (
+        role !== "user" &&
+        role !== "assistant"
+      ) return
 
       if (
-        !parts ||
-        !parts.length
+        message.metadata
+          ?.is_visually_hidden_from_conversation
       ) return
+
+      const content =
+        (message.content?.parts || [])
+          .filter(part => typeof part === "string")
+          .join(" ")
+          .trim()
+
+      if (!content)
+        return
 
       messages.push({
 
         role,
 
-        content:
-          parts.join(" ")
+        content
 
       })
 
     })
+
+    if (!messages.length)
+      return null
 
     return {
 
@@ -63,8 +149,18 @@ const ChatGPTAdapter = {
         "chatgpt",
 
       conversationId:
+
         data.conversation_id
-        || null,
+
+        ||
+
+        url?.match(
+          /\/conversation\/([\w-]+)/
+        )?.[1]
+
+        ||
+
+        null,
 
       title:
         data.title

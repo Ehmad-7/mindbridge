@@ -27,6 +27,18 @@ window.MindBridgeAdapters = {
 
     return this.adapters
 
+  },
+
+  /* =====================================
+  Get Adapter For Current Site
+  ====================================== */
+
+  getActive() {
+
+    return this.adapters.find(
+      adapter => adapter.detect()
+    ) || null
+
   }
 
 }

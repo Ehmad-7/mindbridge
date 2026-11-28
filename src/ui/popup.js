@@ -223,26 +223,50 @@ const syncActiveTab = async () => {
   if (!supported)
     return { synced: false, text: "Current page is not a supported AI chat" }
 
+  const requestSync = () =>
+    chrome.tabs.sendMessage(
+      tab.id,
+      { type: "MINDBRIDGE_SYNC" }
+    )
+
+  let result
+
   try {
 
-    const result =
-      await chrome.tabs.sendMessage(
-        tab.id,
-        { type: "MINDBRIDGE_SYNC" }
-      )
-
-    return result?.synced
-      ? { synced: true, text: `Synced "${result.title}" (${result.messages} messages)` }
-      : { synced: false, text: "No open conversation to sync on this page" }
+    result = await requestSync()
 
   }
 
   catch {
 
-    // content script not present (tab opened before install/reload)
-    return { synced: false, text: "Refresh the AI page once to enable sync" }
+    // No live content script (tab opened before install /
+    // re-enable): inject capture once, then retry
+    try {
+
+      const injected =
+        await chrome.runtime.sendMessage({
+          type: "MINDBRIDGE_INJECT_TAB",
+          tabId: tab.id
+        })
+
+      if (!injected?.ok)
+        throw new Error(injected?.error)
+
+      result = await requestSync()
+
+    }
+
+    catch {
+
+      return { synced: false, text: "Refresh the AI page once to enable sync" }
+
+    }
 
   }
+
+  return result?.synced
+    ? { synced: true, text: `Synced "${result.title}" (${result.messages} messages)` }
+    : { synced: false, text: "No open conversation to sync on this page" }
 
 }
 

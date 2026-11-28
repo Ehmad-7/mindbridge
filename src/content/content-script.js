@@ -1,75 +1,99 @@
-console.log(
-  "MindBridge content script active"
-)
-
 /* =========================================
-Page-world capture scripts are loaded by the
-manifest ("world": "MAIN", document_start),
-so no <script> injection is needed here.
-No text is ever inserted into the page.
+MindBridge content script (isolated world)
+
+Loaded by the manifest on page load, or
+injected by the service worker into tabs
+that were already open. The guard keeps a
+second copy from adding duplicate listeners
+while a live one exists. No text is ever
+inserted into the page.
 ========================================= */
 
-/* =========================================
-Normalize + save an incoming chat
-Returns the saved chat, or null
-========================================= */
+(() => {
 
-const handleIncomingChat =
-async (chat) => {
+  // Live = this copy's extension context is still valid
+  const isAlive = () => !!chrome.runtime?.id
 
-  try {
+  if (window.__mindbridgeContentAlive?.())
+    return
 
-    const [normalized] =
-      window
-        .MindBridgeSchema
-        .normalizeChats([chat])
+  window.__mindbridgeContentAlive = isAlive
 
-    if (!normalized?.messages.length) {
+  console.log(
+    "MindBridge content script active"
+  )
+
+  /* =========================================
+  Normalize + save an incoming chat
+  Returns the saved chat, or null
+  ========================================= */
+
+  const handleIncomingChat =
+  async (chat) => {
+
+    try {
+
+      const [normalized] =
+        window
+          .MindBridgeSchema
+          .normalizeChats([chat])
+
+      if (!normalized?.messages.length) {
+
+        console.log(
+          "MindBridge: skipped chat with no messages"
+        )
+
+        return null
+
+      }
+
+      await window
+        .MindBridgeStorage
+        .addChat(normalized)
+
+      return normalized
+
+    }
+
+    catch (error) {
 
       console.log(
-        "MindBridge: skipped chat with no messages"
+        "Storage error:",
+        error
       )
 
       return null
 
     }
 
-    await window
-      .MindBridgeStorage
-      .addChat(normalized)
-
-    return normalized
-
   }
 
-  catch (error) {
+  /* =========================================
+  Listen from page script
+  ========================================= */
 
-    console.log(
-      "Storage error:",
-      error
-    )
+  let resolveSync = null
 
-    return null
-
-  }
-
-}
-
-/* =========================================
-Listen from page script
-========================================= */
-
-let resolveSync = null
-
-window.addEventListener(
-
-  "message",
-
+  const onPageMessage =
   async (event) => {
 
     if (
       event.source !== window
     ) return
+
+    // Extension was reloaded: this copy is orphaned.
+    // Step aside; the newly injected copy takes over.
+    if (!isAlive()) {
+
+      window.removeEventListener(
+        "message",
+        onPageMessage
+      )
+
+      return
+
+    }
 
     const { type, payload } =
       event.data || {}
@@ -98,47 +122,52 @@ window.addEventListener(
 
   }
 
-)
+  window.addEventListener(
+    "message",
+    onPageMessage
+  )
 
-/* =========================================
-Popup sync request -> page script
-========================================= */
+  /* =========================================
+  Popup sync request -> page script
+  ========================================= */
 
-chrome.runtime.onMessage.addListener(
+  chrome.runtime.onMessage.addListener(
 
-  (message, sender, sendResponse) => {
+    (message, sender, sendResponse) => {
 
-    if (message?.type !== "MINDBRIDGE_SYNC")
-      return
+      if (message?.type !== "MINDBRIDGE_SYNC")
+        return
 
-    const done = (chat) => {
+      const done = (chat) => {
 
-      clearTimeout(timer)
+        clearTimeout(timer)
 
-      if (resolveSync === done)
-        resolveSync = null
+        if (resolveSync === done)
+          resolveSync = null
 
-      sendResponse({
-        synced: !!chat,
-        title: chat?.title,
-        messages: chat?.messages.length || 0
-      })
+        sendResponse({
+          synced: !!chat,
+          title: chat?.title,
+          messages: chat?.messages.length || 0
+        })
+
+      }
+
+      const timer =
+        setTimeout(() => done(null), 8000)
+
+      resolveSync = done
+
+      window.postMessage(
+        { type: "MINDBRIDGE_SYNC_REQUEST" },
+        location.origin
+      )
+
+      // keep sendResponse open for the async reply
+      return true
 
     }
 
-    const timer =
-      setTimeout(() => done(null), 8000)
+  )
 
-    resolveSync = done
-
-    window.postMessage(
-      { type: "MINDBRIDGE_SYNC_REQUEST" },
-      location.origin
-    )
-
-    // keep sendResponse open for the async reply
-    return true
-
-  }
-
-)
+})()

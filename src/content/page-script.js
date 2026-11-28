@@ -16,7 +16,10 @@ Nothing runs on sites without an adapter.
   const adapter =
     window.MindBridgeAdapters?.getActive()
 
-  if (!adapter) return
+  // Already running in this page (manifest + programmatic injection)
+  if (!adapter || window.__mindbridgePageActive) return
+
+  window.__mindbridgePageActive = true
 
   console.log(
     "MindBridge capture active:",
@@ -202,23 +205,38 @@ Nothing runs on sites without an adapter.
   )
 
   // One sync after page load, then again whenever the SPA
-  // switches conversation (the URL path changes without a reload)
+  // switches conversation (path changes without a reload).
+  // Navigation API events, no polling; debounced so rapid
+  // switching syncs only the conversation you land on.
   let lastPath = location.pathname
+
+  let syncTimer = null
+
+  const scheduleSync = (delay) => {
+
+    clearTimeout(syncTimer)
+
+    syncTimer = setTimeout(syncAndSave, delay)
+
+  }
 
   const startSync = () => {
 
-    setTimeout(syncAndSave, 3000)
+    scheduleSync(3000)
 
-    setInterval(() => {
+    window.navigation?.addEventListener(
+      "currententrychange",
+      () => {
 
-      if (location.pathname === lastPath)
-        return
+        if (location.pathname === lastPath)
+          return
 
-      lastPath = location.pathname
+        lastPath = location.pathname
 
-      setTimeout(syncAndSave, 1500)
+        scheduleSync(1500)
 
-    }, 1000)
+      }
+    )
 
   }
 

@@ -79,10 +79,11 @@ chrome.runtime.onInstalled.addListener(() => {
 /* =========================================
 Message handlers (single listener)
 
-STORE_CHAT comes from content scripts.
-Everything else is popup-only: a web page
-can only reach a content script, so it can
-never delete, clear, import or inject.
+STORE_CHAT and RESTORE_CHAT come from
+content scripts. Everything else is
+popup-only: a web page can only reach a
+content script, so it can never delete,
+clear, import or inject.
 ========================================= */
 
 const isValidChat = (chat) =>
@@ -95,6 +96,37 @@ const isValidChat = (chat) =>
 
 const storage = globalThis.MindBridgeStorage
 
+const PLATFORM_HOSTS = {
+  chatgpt: "chatgpt.com",
+  claude: "claude.ai"
+}
+
+// The sender frame really has this conversation open: right site,
+// and the ID is a whole path segment of its URL
+const isOpenIn = (url, platform, conversationId) => {
+
+  try {
+
+    const { hostname, pathname } = new URL(url)
+
+    const host = PLATFORM_HOSTS[platform]
+
+    return (
+      !!host &&
+      (hostname === host || hostname.endsWith(`.${host}`)) &&
+      pathname.split("/").includes(conversationId)
+    )
+
+  }
+
+  catch {
+
+    return false
+
+  }
+
+}
+
 const handlers = {
 
   MINDBRIDGE_STORE_CHAT: (message) => {
@@ -102,7 +134,23 @@ const handlers = {
     if (!isValidChat(message.chat))
       throw new Error("invalid chat")
 
-    return storage.addChat(message.chat)
+    // generation current when the capture began (stale if a
+    // Clear Memory / import happened since)
+    return storage.addChat(message.chat, message.generation)
+
+  },
+
+  // Restore & Sync clicked in the page's consent prompt
+  MINDBRIDGE_RESTORE_CHAT: (message, sender) => {
+
+    const platform = String(message.platform)
+
+    const conversationId = String(message.conversationId)
+
+    if (!conversationId || !isOpenIn(sender.url, platform, conversationId))
+      throw new Error("conversation is not open in this tab")
+
+    return storage.restoreChat(platform, conversationId)
 
   },
 
@@ -138,7 +186,7 @@ const handlers = {
 }
 
 const CONTENT_SCRIPT_TYPES =
-  new Set(["MINDBRIDGE_STORE_CHAT"])
+  new Set(["MINDBRIDGE_STORE_CHAT", "MINDBRIDGE_RESTORE_CHAT"])
 
 chrome.runtime.onMessage.addListener(
 
@@ -154,7 +202,7 @@ chrome.runtime.onMessage.addListener(
       return
 
     Promise.resolve()
-      .then(() => handler(message))
+      .then(() => handler(message, sender))
       .then(
         result => sendResponse({ ok: true, result }),
         error => sendResponse({ ok: false, error: error?.message || String(error) })

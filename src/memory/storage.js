@@ -7,10 +7,21 @@ there is exactly one serialized write queue:
 popup and content scripts send messages to
 it instead of writing directly.
 
-Deleted conversations are remembered as
-tombstones ("platform:conversationId" ->
-deletedAt) and are never auto-captured
-again; only an explicit import restores them.
+Individually deleted conversations are
+remembered as tombstones ("platform:
+conversationId" -> deletedAt) and are never
+auto-captured again. Only an explicit
+user action lifts one: Restore & Sync on
+the page, an import, or Clear Memory
+(which wipes every tombstone).
+
+generation counts Clear Memory / import
+operations. Each capture carries the
+generation that was current when it
+STARTED; a capture from an older
+generation is stale and dropped, so an
+in-flight capture can never repopulate
+memory after a Clear.
 ========================================= */
 
 globalThis.MindBridgeStorage = {
@@ -18,6 +29,9 @@ globalThis.MindBridgeStorage = {
   CHATS_KEY: "mindbridge_chats",
 
   DELETED_KEY: "mindbridge_deleted",
+
+  // bumped by every Clear Memory / import (see header)
+  GENERATION_KEY: "mindbridge_generation",
 
   _queue: Promise.resolve(),
 
@@ -42,12 +56,15 @@ globalThis.MindBridgeStorage = {
     const result =
       await chrome.storage.local.get([
         this.CHATS_KEY,
-        this.DELETED_KEY
+        this.DELETED_KEY,
+        this.GENERATION_KEY
       ])
 
     const chats = result[this.CHATS_KEY]
 
     const deleted = result[this.DELETED_KEY]
+
+    const generation = result[this.GENERATION_KEY]
 
     return {
 
@@ -55,7 +72,10 @@ globalThis.MindBridgeStorage = {
         Array.isArray(chats) ? chats : [],
 
       deleted:
-        deleted && typeof deleted === "object" ? deleted : {}
+        deleted && typeof deleted === "object" ? deleted : {},
+
+      generation:
+        Number.isInteger(generation) ? generation : 0
 
     }
 
@@ -86,7 +106,8 @@ globalThis.MindBridgeStorage = {
         if (migrated || result.changed !== false)
           await chrome.storage.local.set({
             [this.CHATS_KEY]: state.chats,
-            [this.DELETED_KEY]: state.deleted
+            [this.DELETED_KEY]: state.deleted,
+            [this.GENERATION_KEY]: state.generation
           })
 
         return result
@@ -142,11 +163,23 @@ globalThis.MindBridgeStorage = {
   the conversation was deleted by the user
   ====================================== */
 
-  addChat(chat) {
+  addChat(chat, generation) {
 
     return this._write(state => {
 
       const key = this.keyOf(chat)
+
+      // Capture began before the last Clear Memory / import (or
+      // its start generation is unknown): drop it
+      if (generation !== state.generation) {
+
+        console.log(
+          "MindBridge: capture started before Clear Memory, dropped"
+        )
+
+        return { saved: false, stale: true, changed: false }
+
+      }
 
       if (state.deleted[key]) {
 
@@ -206,22 +239,47 @@ globalThis.MindBridgeStorage = {
   },
 
   /* =====================================
-  Clear Memory: remove all, tombstone all
+  Restore & Sync (explicit user click on
+  the page): lift ONE tombstone so the
+  open conversation captures again
+  ====================================== */
+
+  restoreChat(platform, conversationId) {
+
+    return this._write(state => {
+
+      const key =
+        this.keyOf({ platform, conversationId })
+
+      const restored = key in state.deleted
+
+      delete state.deleted[key]
+
+      return { restored, changed: restored }
+
+    })
+
+  },
+
+  /* =====================================
+  Clear Memory: a true fresh start. Every
+  chat AND every tombstone is removed, so
+  previously deleted conversations capture
+  normally again. Captures already in
+  flight are dropped (new generation).
   ====================================== */
 
   clearChats() {
 
     return this._write(state => {
 
-      const now = Date.now()
-
-      state.chats.forEach(chat => {
-        state.deleted[this.keyOf(chat)] = now
-      })
-
       const removed = state.chats.length
 
       state.chats = []
+
+      state.deleted = {}
+
+      state.generation++
 
       return { removed }
 
@@ -232,8 +290,10 @@ globalThis.MindBridgeStorage = {
   /* =====================================
   Explicit import: replaces stored chats
   (existing behavior). Imported chats are
-  restored (tombstones lifted); chats it
-  displaces are tombstoned like a delete.
+  restored (tombstones lifted). Chats it
+  displaces are treated like Clear Memory:
+  removed, not blocked from future capture,
+  and in-flight captures are dropped.
   Unrelated tombstones are untouched.
   ====================================== */
 
@@ -248,16 +308,7 @@ globalThis.MindBridgeStorage = {
         imported.set(this.keyOf(chat), chat)
       )
 
-      const now = Date.now()
-
-      state.chats.forEach(chat => {
-
-        const key = this.keyOf(chat)
-
-        if (!imported.has(key))
-          state.deleted[key] = now
-
-      })
+      state.generation++
 
       imported.forEach((chat, key) => {
         delete state.deleted[key]

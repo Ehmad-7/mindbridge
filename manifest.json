@@ -44,6 +44,8 @@
       ],
       "js": [
         "src/memory/schema.js",
+        "src/content/generation.js",
+        "src/content/consent.js",
         "src/content/content-script.js"
       ],
       "run_at": "document_start"

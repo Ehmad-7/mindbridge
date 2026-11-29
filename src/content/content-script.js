@@ -23,6 +23,82 @@ inserted into the page.
     "MindBridge content script active"
   )
 
+  // storage keys (see src/memory/storage.js)
+  const GENERATION_KEY = "mindbridge_generation"
+
+  const DELETED_KEY = "mindbridge_deleted"
+
+  /* =========================================
+  Generation tracking (race safety) and the
+  restore-consent prompt
+  ========================================= */
+
+  const storageListeners = []
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+
+    if (area !== "local" || !isAlive()) return
+
+    storageListeners.forEach(listener => listener(changes))
+
+  })
+
+  const generations =
+    window.MindBridgeGeneration.create({
+
+      read: async () =>
+        (await chrome.storage.local.get(GENERATION_KEY))[GENERATION_KEY],
+
+      subscribe: (record) =>
+        storageListeners.push(changes => {
+          if (GENERATION_KEY in changes)
+            record(changes[GENERATION_KEY].newValue)
+        })
+
+    })
+
+  // Ask the page script to sync the open conversation now
+  const requestPageSync = () =>
+    window.postMessage(
+      { type: "MINDBRIDGE_SYNC_REQUEST" },
+      location.origin
+    )
+
+  const consent =
+    window.MindBridgeConsent.createController({
+
+      view: window.MindBridgeConsent.createOverlay(),
+
+      restore: async (platform, conversationId) => {
+
+        const response =
+          await chrome.runtime.sendMessage({
+            type: "MINDBRIDGE_RESTORE_CHAT",
+            platform,
+            conversationId
+          })
+
+        if (!response?.ok)
+          throw new Error(response?.error || "no response")
+
+        return response.result
+
+      },
+
+      sync: requestPageSync
+
+    })
+
+  storageListeners.push(changes => {
+    if (DELETED_KEY in changes)
+      consent.tombstonesChanged(changes[DELETED_KEY].newValue || {})
+  })
+
+  window.navigation?.addEventListener(
+    "currententrychange",
+    () => consent.navigated()
+  )
+
   /* =========================================
   Normalize an incoming chat and hand it to
   the service worker (the single writer).
@@ -31,7 +107,7 @@ inserted into the page.
   ========================================= */
 
   const handleIncomingChat =
-  async (chat) => {
+  async (chat, startedAt) => {
 
     try {
 
@@ -62,17 +138,34 @@ inserted into the page.
 
       }
 
+      await generations.ready
+
       const response =
         await chrome.runtime.sendMessage({
           type: "MINDBRIDGE_STORE_CHAT",
-          chat: normalized
+          chat: normalized,
+          // generation current when the page began this capture
+          // (page hooks from older versions send no start time:
+          // arrival time is used instead)
+          generation: generations.at(startedAt)
         })
 
       if (!response?.ok)
         throw new Error(response?.error || "no response")
 
-      if (response.result?.deleted)
+      // Individually deleted: refused. Offer to restore it (once
+      // per visit; only an explicit click restores it)
+      if (response.result?.deleted) {
+
+        consent.deleted(normalized)
+
         return { deleted: true }
+
+      }
+
+      // e.g. dropped as stale (started before a Clear Memory)
+      if (!response.result?.saved)
+        return {}
 
       return { chat: normalized }
 
@@ -117,7 +210,7 @@ inserted into the page.
 
     }
 
-    const { type, payload } =
+    const { type, payload, startedAt } =
       event.data || {}
 
     if (type === "MINDBRIDGE_SAVE_CHAT") {
@@ -127,17 +220,20 @@ inserted into the page.
         payload?.title
       )
 
-      await handleIncomingChat(payload)
+      await handleIncomingChat(payload, startedAt)
 
     }
 
     else if (type === "MINDBRIDGE_SYNC_RESULT") {
 
-      resolveSync?.(
+      // Always store it: a sync may come from the popup or from
+      // Restore & Sync (no popup waiting)
+      const result =
         payload
-          ? await handleIncomingChat(payload)
+          ? await handleIncomingChat(payload, startedAt)
           : {}
-      )
+
+      resolveSync?.(result)
 
     }
 
@@ -180,10 +276,7 @@ inserted into the page.
 
       resolveSync = done
 
-      window.postMessage(
-        { type: "MINDBRIDGE_SYNC_REQUEST" },
-        location.origin
-      )
+      requestPageSync()
 
       // keep sendResponse open for the async reply
       return true

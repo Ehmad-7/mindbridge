@@ -393,7 +393,7 @@ const syncActiveTab = async () => {
     return { synced: true, text: `Synced "${result.title}" (${result.messages} messages)` }
 
   if (result?.deleted)
-    return { synced: false, text: "This conversation was deleted from MindBridge (import it to restore)" }
+    return { synced: false, text: "This conversation was deleted from MindBridge · reopen it and choose Restore & Sync to sync it again" }
 
   return { synced: false, text: "No open conversation to sync on this page" }
 
@@ -724,7 +724,7 @@ document
         await loadChats()
 
         showStatus(
-          `Memory cleared · ${result.removed} conversations won't be re-captured`
+          `Memory cleared · ${result.removed} conversations removed · deleted conversations can be captured again`
         )
 
       }

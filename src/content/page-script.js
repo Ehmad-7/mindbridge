@@ -32,16 +32,19 @@ Nothing runs on sites without an adapter.
   Bridge to content script
   ========================================= */
 
-  const post = (type, payload) => {
+  // startedAt: when the capture's request began, on the document's
+  // monotonic clock (performance.now(), shared with the content
+  // script), so a capture in flight across a Clear Memory is dropped
+  const post = (type, payload, startedAt) => {
 
     window.postMessage(
-      { type, payload },
+      { type, payload, startedAt },
       location.origin
     )
 
   }
 
-  const sendChatToExtension = (chat) => {
+  const sendChatToExtension = (chat, startedAt) => {
 
     console.log(
       `${adapter.name} chat captured:`,
@@ -49,7 +52,7 @@ Nothing runs on sites without an adapter.
       `(${chat.messages.length} messages)`
     )
 
-    post("MINDBRIDGE_SAVE_CHAT", chat)
+    post("MINDBRIDGE_SAVE_CHAT", chat, startedAt)
 
   }
 
@@ -83,6 +86,8 @@ Nothing runs on sites without an adapter.
 
   window.fetch = async (...args) => {
 
+    const startedAt = performance.now()
+
     const response =
       await originalFetch(...args)
 
@@ -108,7 +113,7 @@ Nothing runs on sites without an adapter.
             if (
               chat &&
               chat.conversationId === adapter.currentConversationId()
-            ) sendChatToExtension(chat)
+            ) sendChatToExtension(chat, startedAt)
 
           })
 
@@ -187,11 +192,13 @@ Nothing runs on sites without an adapter.
 
   const syncAndSave = async () => {
 
+    const startedAt = performance.now()
+
     const chat =
       await syncCurrent()
 
     if (chat)
-      sendChatToExtension(chat)
+      sendChatToExtension(chat, startedAt)
 
   }
 
@@ -205,9 +212,12 @@ Nothing runs on sites without an adapter.
         event.data?.type !== "MINDBRIDGE_SYNC_REQUEST"
       ) return
 
+      const startedAt = performance.now()
+
       post(
         "MINDBRIDGE_SYNC_RESULT",
-        await syncCurrent()
+        await syncCurrent(),
+        startedAt
       )
 
     }

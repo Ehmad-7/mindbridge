@@ -1,0 +1,512 @@
+/* =========================================
+Generic engine core tests (P1)
+src/generic/engine.js on descriptors only
+
+Run: node --test tests/*.test.js
+========================================= */
+
+const test = require("node:test")
+const assert = require("node:assert/strict")
+const fs = require("node:fs")
+const path = require("node:path")
+const vm = require("node:vm")
+const { loadTools, loadAll, ROOT } = require("./fixtures-loader")
+const { h, text, createDocument, getComputedStyle } = require("./fake-dom")
+
+const { Descriptor } = loadTools()
+
+vm.runInThisContext(fs.readFileSync(path.join(ROOT, "src/generic/engine.js"), "utf8"), { filename: "src/generic/engine.js" })
+
+const Engine = globalThis.MindBridgeEngine
+
+const ON = { siteEnabled: true, siteNames: ["ChatGPT", "Claude"], platform: "synthetic" }
+
+const CHAT_PATH = "/c/00000000-0000-0000-0000-000000000001"
+
+const pageOf = (body, { path: p = CHAT_PATH, title = "Topic - ChatGPT" } = {}) => ({
+  tree: Descriptor.describe(body, { getComputedStyle, document: createDocument(body) }),
+  page: { path: p, title, viewport: { w: 1280, h: 800 } }
+})
+
+const run = (body, page, options = ON) => Engine.analyze(pageOf(body, page), options)
+
+// a message bubble; role via T1 (data attribute) unless overridden
+const msg = (content, { role, attrs = {}, children = [] } = {}) =>
+  h("div", { attrs: { class: "turn", ...(role ? { "data-message-author-role": role } : {}), ...attrs } },
+    ...children, ...(content === null ? [] : [h("p", {}, text(content))]))
+
+const chat = (...messages) => h("body", {}, h("main", {}, ...messages))
+
+const roles = (result) => result.detection.preview?.roles
+
+/* ---------- fixtures ---------- */
+
+test("fixture matrix: engine output matches every fixture's expected results", () => {
+
+  for (const { relative, fixture } of loadAll()) {
+
+    const result = Engine.analyze(fixture, ON)
+    const e = fixture.expected
+    const conv = result.conversation
+
+    assert.equal(result.detection.eligible, e.eligible, `${relative}: eligible`)
+    assert.equal(conv ? conv.messages.length : 0, e.messageCount, `${relative}: messageCount`)
+    assert.deepEqual(conv ? conv.messages.map(m => m.role) : [], e.roles, `${relative}: roles`)
+    assert.equal(conv ? conv.conversationId : null, e.conversationId, `${relative}: conversationId`)
+    assert.equal(conv ? conv.title : null, e.title, `${relative}: title`)
+
+  }
+
+})
+
+test("negative fixtures: zero eligible", () => {
+
+  const negatives = loadAll().filter(f => f.fixture.expected.eligible === false)
+
+  assert.ok(negatives.length >= 1)
+
+  for (const { relative, fixture } of negatives)
+    assert.equal(Engine.analyze(fixture, ON).detection.eligible, false, relative)
+
+})
+
+/* ---------- safety ---------- */
+
+test("invalid input fails safely, without throwing", () => {
+
+  for (const input of [null, {}, { tree: null }, { tree: { format: "x" } }, "page"]) {
+    const result = Engine.analyze(input, ON)
+    assert.equal(result.conversation, null)
+    assert.equal(result.detection.eligible, false)
+    assert.deepEqual(result.detection.failed, ["input"])
+  }
+
+})
+
+test("G1: nothing is eligible unless the caller says the site is enabled", () => {
+
+  const body = chat(msg("Question here?", { role: "user" }), msg("Answer here, longer.", { role: "assistant" }))
+
+  for (const options of [undefined, {}, { siteEnabled: "yes" }, { ...ON, siteEnabled: false }]) {
+    const result = Engine.analyze(pageOf(body), options)
+    assert.equal(result.detection.eligible, false)
+    assert.ok(result.detection.failed.includes("G1"))
+    assert.equal(result.conversation, null)
+  }
+
+})
+
+test("the engine is pure: no input mutation, no browser or extension APIs", () => {
+
+  const input = pageOf(chat(msg("Question here?", { role: "user" }), msg("Answer here, longer.", { role: "assistant" })))
+  const before = structuredClone(input)
+
+  Engine.analyze(input, ON)
+  assert.deepEqual(input, before)
+
+  const code = fs.readFileSync(path.join(ROOT, "src/generic/engine.js"), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")
+
+  assert.doesNotMatch(code, /\bchrome\.|\bfetch\s*\(|XMLHttpRequest|WebSocket|sendMessage|postMessage|localStorage|sessionStorage|indexedDB|\bdocument\.|\bwindow\.|console\./)
+
+})
+
+/* ---------- discovery ---------- */
+
+test("S1 region found without any composer", () => {
+
+  const body = h("body", {},
+    h("div", { attrs: { role: "log" } },
+      msg("Question here?", { role: "user" }),
+      msg("Answer here, longer.", { role: "assistant" })))
+
+  const result = run(body)
+
+  assert.equal(result.detection.eligible, true)
+  assert.match(result.detection.reasons[0], /S1/)
+  assert.deepEqual(roles(result), ["user", "assistant"])
+
+})
+
+test("composer proximity doesn't override a better transcript elsewhere", () => {
+
+  const body = h("body", {},
+    h("main", { attrs: { role: "log" } },
+      msg("Question here?", { role: "user" }),
+      msg("Answer here, longer.", { role: "assistant" })),
+    h("div", { style: { overflowY: "auto" }, scroll: { top: 0, height: 900, client: 300 }, rect: [0, 600, 1280, 300] },
+      h("p", { attrs: { class: "tip" } }, text("Tip one is here")),
+      h("p", { attrs: { class: "tip" } }, text("Tip two is here")),
+      h("textarea", {})))
+
+  const result = run(body)
+
+  assert.equal(result.detection.eligible, true)
+  assert.deepEqual(result.conversation.messages.map(m => m.content), ["Question here?", "Answer here, longer."])
+
+})
+
+test("a sidebar of conversation links is never chosen", () => {
+
+  const body = h("body", {},
+    h("nav", {},
+      ...Array.from({ length: 6 }, (_, i) => h("a", { attrs: { class: "item" } }, text(`Old chat title ${i}`)))),
+    h("main", {},
+      msg("Question here?", { role: "user" }),
+      msg("Answer here, longer.", { role: "assistant" })))
+
+  const result = run(body)
+
+  assert.equal(result.detection.eligible, true)
+  assert.deepEqual(roles(result), ["user", "assistant"])
+
+})
+
+test("two close unrelated candidates are ambiguous: not eligible (G7)", () => {
+
+  const log = () => h("div", { attrs: { role: "log" } },
+    msg("Question here?", { role: "user" }),
+    msg("Answer here, longer.", { role: "assistant" }))
+
+  const result = run(h("body", {}, log(), log()))
+
+  assert.equal(result.detection.eligible, false)
+  assert.deepEqual(result.detection.failed, ["G7"])
+  assert.equal(result.conversation, null)
+
+})
+
+test("column-reverse transcripts are put back in conversation order", () => {
+
+  const body = h("body", {},
+    h("main", { style: { display: "flex", flexDirection: "column-reverse" } },
+      msg("Second: the answer.", { role: "assistant" }),
+      msg("First: the question?", { role: "user" })))
+
+  const result = run(body)
+
+  assert.deepEqual(result.conversation.messages.map(m => m.role), ["user", "assistant"])
+
+})
+
+test("column-reverse: decided on the messages' container, the same after deduplication", () => {
+
+  // messages are the reversed container's own children: corrected,
+  // also when a deeper candidate shares the message set
+  const direct = run(h("body", {},
+    h("main", { style: { display: "flex", flexDirection: "column-reverse" } },
+      msg("Second: the answer.", { role: "assistant" }),
+      msg("First: the question?", { role: "user" }))))
+
+  assert.deepEqual(direct.conversation.messages.map(m => m.content), ["First: the question?", "Second: the answer."])
+
+  // a reversed ancestor whose only child is a wrapper doesn't reorder
+  // the wrapper's children (scroll-anchoring layout): DOM order kept,
+  // whether the region is the ancestor or the wrapper
+  const anchored = (userClass) => h("body", {},
+    h("main", { style: { display: "flex", flexDirection: "column-reverse" } },
+      h("div", {},
+        msg("First: the question?", { role: "user", attrs: { class: userClass } }),
+        msg("Second: the answer.", { role: "assistant" }))))
+
+  for (const userClass of ["turn", "turn-user"]) {
+    const result = run(anchored(userClass))
+    assert.equal(result.detection.eligible, true, userClass)
+    assert.deepEqual(result.conversation.messages.map(m => m.content), ["First: the question?", "Second: the answer."], userClass)
+  }
+
+})
+
+/* ---------- segmentation ---------- */
+
+test("one giant block is not split into messages", () => {
+
+  const body = h("body", {}, h("main", {}, h("div", {}, text("User: hi. Assistant: hello. User: thanks."))))
+
+  const result = run(body)
+
+  assert.equal(result.detection.eligible, false)
+  assert.equal(result.conversation, null)
+
+})
+
+test("many tiny fragments lower confidence", () => {
+
+  const normal = run(chat(msg("Question here?", { role: "user" }), msg("Answer here, longer.", { role: "assistant" })))
+  const tiny = run(chat(msg("a", { role: "user" }), msg("b", { role: "assistant" }), msg("c", { role: "user" }), msg("d", { role: "assistant" })))
+
+  assert.ok(tiny.detection.confidence < normal.detection.confidence)
+  assert.ok(tiny.detection.reasons.includes("segmentation anomaly"))
+
+})
+
+/* ---------- roles ---------- */
+
+test("T1: role-word attributes decide; human/model map to user/assistant", () => {
+
+  const result = run(chat(
+    msg("Question here?", { attrs: { "data-author": "human" } }),
+    msg("Answer here, longer.", { attrs: { "data-author": "model" } }),
+    msg("Tool output here.", { attrs: { "data-author": "tool" } })
+  ))
+
+  assert.deepEqual(roles(result), ["user", "assistant", "tool"])
+
+})
+
+test("T2: author labels decide when there is no T1", () => {
+
+  const sr = (label) => h("span", { style: { position: "absolute" }, rect: [0, 0, 1, 1] }, text(label))
+
+  const result = run(chat(
+    msg("Question here?", { children: [sr("You said")] }),
+    msg("Answer here, longer.", { attrs: { "aria-label": "Assistant" } })
+  ))
+
+  assert.equal(result.detection.eligible, true)
+  assert.deepEqual(roles(result), ["user", "assistant"])
+  assert.equal(result.conversation.messages[0].content, "Question here?", "the label is not content")
+
+})
+
+test("T1 conflict and T2 conflict give unknown", () => {
+
+  const result = run(chat(
+    msg("Mixed one here.", { attrs: { "data-author": "user", "data-role": "assistant" } }),
+    msg("Mixed two here.", { attrs: { "aria-label": "You" }, children: [h("h3", {}, text("Claude"))] })
+  ))
+
+  assert.deepEqual(roles(result), ["unknown", "unknown"])
+  assert.equal(result.detection.eligible, false)
+
+})
+
+test("a single structural cue (T3-like) is not evidence: unknown", () => {
+
+  const result = run(chat(
+    msg("Question here?", { children: [h("button", { attrs: { "aria-label": "Xxxx" } })] }),
+    msg("Answer here, longer.", { children: [h("button", { attrs: { "aria-label": "Xxxxxxxxxx" } })] })
+  ))
+
+  assert.deepEqual(roles(result), ["unknown", "unknown"])
+
+})
+
+test("perfect alternation without T1-T3 evidence: all unknown, not eligible (G4)", () => {
+
+  const result = run(chat(
+    msg("Question here?"), msg("Answer here, longer."),
+    msg("Question two here?"), msg("Answer two, longer.")
+  ))
+
+  assert.deepEqual(roles(result), ["unknown", "unknown", "unknown", "unknown"])
+  assert.ok(result.detection.failed.includes("G4"))
+  assert.equal(result.conversation, null)
+
+})
+
+test("unknown share above the ceiling: not eligible (G5)", () => {
+
+  // 1 of 4 unknown = 25%, above the 20% ceiling
+  const result = run(chat(
+    msg("Question here?", { role: "user" }),
+    msg("Answer here, longer.", { role: "assistant" }),
+    msg("Unattributed text one."),
+    msg("Question two here?", { role: "user" })
+  ))
+
+  assert.deepEqual(result.detection.failed, ["G5"])
+  assert.equal(result.detection.preview.roles[2], "unknown", "unknown kept in place, not guessed")
+
+})
+
+test("G5: exactly 20% unknown is not under the ceiling: not eligible", () => {
+
+  // 1 of 5 unknown = 20%; architecture 8.1 requires strictly under
+  const result = run(chat(
+    msg("Question here?", { role: "user" }),
+    msg("Answer here, longer.", { role: "assistant" }),
+    msg("Unattributed text one."),
+    msg("Question two here?", { role: "user" }),
+    msg("Answer two, longer.", { role: "assistant" })
+  ))
+
+  assert.deepEqual(result.detection.failed, ["G5"])
+  assert.equal(result.conversation, null)
+
+})
+
+test("T1: decorative data-* values are not role evidence", () => {
+
+  const decorated = (content, attrs) =>
+    msg(content, { children: [h("span", { attrs }, text("x"))] })
+
+  // data-icon="bot" inside a user message must not flip it to assistant
+  const flipped = run(chat(
+    msg("Question here?", { role: "user", children: [h("span", { attrs: { "data-icon": "bot" } }, text("x"))] }),
+    msg("Answer here, longer.", { role: "assistant" }),
+    msg("Question two here?", { role: "user" }),
+    msg("Answer two, longer.", { role: "assistant" })
+  ))
+
+  assert.deepEqual(roles(flipped), ["user", "assistant", "user", "assistant"])
+
+  // a decorative value alone is no evidence: unknown, never assistant
+  const bare = run(chat(
+    decorated("Question here?", { "data-icon": "bot" }),
+    msg("Answer here, longer.", { role: "assistant" }),
+    msg("Question two here?", { role: "user" }),
+    msg("Answer two, longer.", { role: "assistant" })
+  ))
+
+  assert.equal(roles(bare)[0], "unknown")
+  assert.equal(bare.detection.eligible, false)
+
+  // data-theme="system" inside an assistant message doesn't conflict
+  const themed = run(chat(
+    msg("Question here?", { role: "user" }),
+    msg("Answer here, longer.", { role: "assistant", children: [h("div", { attrs: { "data-theme": "system" } }, text("code"))] })
+  ))
+
+  assert.deepEqual(roles(themed), ["user", "assistant"])
+  assert.equal(themed.detection.eligible, true)
+
+})
+
+/* ---------- extraction ---------- */
+
+test("extraction: code, lists, headings, tables and media placeholders; no URLs", () => {
+
+  const answer = h("div", { attrs: { class: "turn", "data-message-author-role": "assistant" } },
+    h("h2", {}, text("Steps")),
+    h("ol", {}, h("li", {}, text("First")), h("li", {}, text("Second"))),
+    h("ul", {}, h("li", {}, text("Point"))),
+    h("pre", {}, text("let x = 1;\n  x++\n")),
+    h("table", {},
+      h("tr", {}, h("th", {}, text("A")), h("th", {}, text("B"))),
+      h("tr", {}, h("td", {}, text("1")), h("td", {}, text("2")))),
+    h("p", {}, text("See "), h("a", { attrs: { href: "https://example.com/x" } }, text("docs")), text(".")),
+    h("img", { attrs: { src: "https://example.com/i.png" } })
+  )
+
+  const result = run(chat(msg("Question here?", { role: "user" }), answer))
+
+  assert.equal(result.conversation.messages[1].content, [
+    "## Steps", "1. First", "2. Second", "- Point",
+    "```\nlet x = 1;\n  x++\n```",
+    "| A | B |\n| 1 | 2 |",
+    "See docs.", "[image]"
+  ].join("\n"))
+
+  assert.doesNotMatch(JSON.stringify(result), /https?:/)
+
+})
+
+test("extraction: hidden, aria-hidden, visually-hidden and controls are excluded", () => {
+
+  const answer = msg("Visible answer here.", {
+    role: "assistant",
+    children: [
+      h("div", { style: { display: "none" } }, text("HIDDEN")),
+      h("div", { attrs: { "aria-hidden": "true" } }, text("ARIAHIDDEN")),
+      h("span", { style: { position: "absolute" }, rect: [0, 0, 1, 1] }, text("SRONLY")),
+      h("button", {}, text("BUTTON")),
+      h("div", { attrs: { role: "menu" } }, text("MENU")),
+      h("div", { attrs: { role: "tooltip" } }, text("TOOLTIP"))
+    ]
+  })
+
+  const content = run(chat(msg("Question here?", { role: "user" }), answer)).conversation.messages[1].content
+
+  assert.equal(content, "Visible answer here.")
+
+})
+
+test("extraction: UI chrome repeated across most messages is stripped", () => {
+
+  const withChrome = (content, role) =>
+    msg(content, { role, children: [h("span", {}, text("Copy"))] })
+
+  const result = run(chat(
+    withChrome("Question here?", "user"),
+    withChrome("Answer here, longer.", "assistant"),
+    withChrome("Question two here?", "user"),
+    withChrome("Answer two, longer.", "assistant")
+  ))
+
+  assert.ok(result.conversation.messages.every(m => !m.content.includes("Copy")))
+  assert.equal(result.conversation.messages[0].content, "Question here?")
+
+})
+
+/* ---------- privacy gates ---------- */
+
+test("G2: password, payment or credential fields in the region: not eligible", () => {
+
+  const fields = [
+    h("input", { attrs: { type: "password" } }),
+    h("input", { attrs: { type: "text", autocomplete: "cc-number" } }),
+    h("form", {}, h("input", { attrs: { type: "email" } }))
+  ]
+
+  for (const field of fields) {
+    const result = run(chat(msg("Question here?", { role: "user" }), msg("Answer here, longer.", { role: "assistant" }), field))
+    assert.ok(result.detection.failed.includes("G2"))
+    assert.equal(result.conversation, null)
+  }
+
+})
+
+test("G2: an editor surface is not a transcript", () => {
+
+  const body = h("body", {},
+    h("main", { attrs: { contenteditable: "true" } },
+      msg("Question here?", { role: "user" }),
+      msg("Answer here, longer.", { role: "assistant" })))
+
+  assert.equal(run(body).detection.eligible, false)
+
+})
+
+/* ---------- identity and title ---------- */
+
+test("G6: no ID-like path segment is provisional and not eligible", () => {
+
+  const result = run(chat(msg("Question here?", { role: "user" }), msg("Answer here, longer.", { role: "assistant" })), { path: "/" })
+
+  assert.deepEqual(result.detection.failed, ["G6"])
+  assert.equal(result.detection.preview.provisional, true)
+  assert.equal(result.conversation, null)
+
+})
+
+test("conversation ID heuristics on sample paths", () => {
+
+  const cases = {
+    "/c/00000000-0000-0000-0000-000000000001": "00000000-0000-0000-0000-000000000001",
+    "/chat/aaaAAA0000001": "aaaAAA0000001",
+    "/app/0a1b2c3d4e5f": "0a1b2c3d4e5f",
+    "/g/aaaaaaaa0001/c/bbbbbbbb0002": "bbbbbbbb0002",
+    "/x/aaaa0000aa?q=bbbb1111bb#cccc2222cc": "aaaa0000aa",
+    "/": null,
+    "/settings/profile": null,
+    "/c/short1": null,
+    "/c/onlyletterslong": null
+  }
+
+  for (const [p, id] of Object.entries(cases))
+    assert.equal(Engine.conversationIdOf(p), id, p)
+
+})
+
+test("title: site-name suffix removed; else first user message; else Untitled", () => {
+
+  const messages = [{ role: "assistant", content: "Hi" }, { role: "user", content: "x".repeat(80) }]
+
+  assert.equal(Engine.titleOf("Topic - ChatGPT", ["ChatGPT"], messages), "Topic")
+  assert.equal(Engine.titleOf("Claude", ["Claude"], messages), "x".repeat(60))
+  assert.equal(Engine.titleOf("", [], messages), "x".repeat(60))
+  assert.equal(Engine.titleOf("Topic - Other", ["ChatGPT"], []), "Topic - Other")
+  assert.equal(Engine.titleOf("", [], []), "Untitled")
+
+})

@@ -138,6 +138,12 @@ inserted into the page.
 
       }
 
+      // Shadow mode (src/generic/shadow.js, off by default):
+      // read-only, in-memory copy for comparison; never
+      // changes what happens below
+      try { window.MindBridgeShadow?.observeStructured(normalized) }
+      catch {}
+
       await generations.ready
 
       const response =

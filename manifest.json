@@ -49,6 +49,18 @@
         "src/content/content-script.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://claude.ai/*"
+      ],
+      "js": [
+        "src/generic/descriptor.js",
+        "src/generic/engine.js",
+        "src/generic/shadow.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
 

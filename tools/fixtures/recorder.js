@@ -16,6 +16,10 @@ into the DevTools console of the page.
   mindbridgeRecorder.stopReplay()    finish + copy
   mindbridgeRecorder.cancelReplay()  discard
 
+snapshot("name.json") / stopReplay("name.json")
+download the fixture as that file instead
+of copying it.
+
 Every fixture is sanitized, validated and
 checked with isSanitized() BEFORE it is
 copied; if any step fails, nothing is
@@ -23,7 +27,8 @@ copied and the error names only rules and
 paths, never page values. A refused
 stopReplay() also discards the replay.
 Output goes only to the clipboard via
-DevTools' copy().
+DevTools' copy(), or to a local file
+download when a file name is given.
 
 No network requests, no extension
 messaging, no storage. Raw descriptors are
@@ -66,6 +71,7 @@ globalThis.MindBridgeRecorder = (() => {
       document: doc,
       location: loc,
       copy,
+      download,
       MutationObserver: Observer,
       setTimeout: schedule,
       clearTimeout: unschedule,
@@ -90,6 +96,15 @@ globalThis.MindBridgeRecorder = (() => {
     const requireCopy = () => {
       if (typeof copy !== "function")
         throw new RecorderError("refused: DevTools copy() is not available (paste the snippet into the DevTools console)")
+    }
+
+    // optional file name: "name.json", letters, digits, "_", "-", "."
+    const requireOutput = (filename) => {
+      if (filename === undefined) return requireCopy()
+      if (typeof filename !== "string" || !/^[A-Za-z0-9_.-]{1,100}\.json$/.test(filename))
+        throw new RecorderError("refused: file name must look like name.json")
+      if (typeof download !== "function")
+        throw new RecorderError("refused: file download is not available")
     }
 
     let replay = null
@@ -117,9 +132,9 @@ globalThis.MindBridgeRecorder = (() => {
     })
 
     // sanitize -> validate -> isSanitized -> copy; refuse on any failure
-    const emit = (raw) => {
+    const emit = (raw, filename) => {
 
-      requireCopy()
+      requireOutput(filename)
 
       let fixture
 
@@ -140,7 +155,8 @@ globalThis.MindBridgeRecorder = (() => {
 
       const json = JSON.stringify(fixture, null, 2)
 
-      copy(json)
+      if (filename === undefined) copy(json)
+      else download(json, filename)
 
       const nodes =
         fixture.kind === "page"
@@ -159,7 +175,7 @@ globalThis.MindBridgeRecorder = (() => {
       }
 
       // counts only: never page content
-      log(`MindBridge recorder: copied sanitized ${summary.kind} fixture (${summary.frames} frame(s), ${nodes} nodes, ${summary.bytes} bytes)`)
+      log(`MindBridge recorder: ${filename === undefined ? "copied" : "downloaded"} sanitized ${summary.kind} fixture (${summary.frames} frame(s), ${nodes} nodes, ${summary.bytes} bytes)`)
 
       return summary
 
@@ -167,9 +183,11 @@ globalThis.MindBridgeRecorder = (() => {
 
     /* ---------- single snapshot ---------- */
 
-    const snapshot = () => {
+    const snapshot = (filename) => {
 
       if (replay) throw new RecorderError("a replay is running: stopReplay() or cancelReplay() first")
+
+      requireOutput(filename)
 
       return emit({
         format: Sanitize.FIXTURE_FORMAT,
@@ -179,7 +197,7 @@ globalThis.MindBridgeRecorder = (() => {
         page: pageInfo(),
         tree: describeNow(),
         expected: Sanitize.emptyExpected()
-      })
+      }, filename)
 
     }
 
@@ -263,9 +281,11 @@ globalThis.MindBridgeRecorder = (() => {
       return current
     }
 
-    const stopReplay = () => {
+    const stopReplay = (filename) => {
 
       if (!replay) throw new RecorderError("no replay is running")
+
+      requireOutput(filename)
 
       const current = end()
 
@@ -277,7 +297,7 @@ globalThis.MindBridgeRecorder = (() => {
         page: current.page,
         frames: current.frames,
         expected: Sanitize.emptyExpected()
-      })
+      }, filename)
 
     }
 
@@ -313,6 +333,15 @@ if (typeof globalThis.document !== "undefined" && typeof globalThis.location !==
     document: globalThis.document,
     location: globalThis.location,
     copy: devtoolsCopy,
+    // a local file download of the already-sanitized JSON; no network
+    download: (json, filename) => {
+      const url = globalThis.URL.createObjectURL(new globalThis.Blob([json], { type: "application/json" }))
+      const link = globalThis.document.createElement("a")
+      link.href = url
+      link.download = filename
+      link.click()
+      globalThis.setTimeout(() => globalThis.URL.revokeObjectURL(url), 0)
+    },
     MutationObserver: globalThis.MutationObserver,
     setTimeout: globalThis.setTimeout.bind(globalThis),
     clearTimeout: globalThis.clearTimeout.bind(globalThis),

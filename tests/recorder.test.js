@@ -522,3 +522,64 @@ test("the summary reports real UTF-8 bytes when TextEncoder exists", () => {
   assert.equal(summary.bytes, Buffer.byteLength(copied[0], "utf8"))
 
 })
+
+test("snapshot(name.json) downloads the sanitized fixture instead of copying it", () => {
+
+  const { sandbox, copied } = paste()
+
+  const downloads = []
+  sandbox.__download = (json, filename) => downloads.push({ json, filename })
+
+  const recorder = vm.runInContext(
+    `MindBridgeRecorder.create({
+      window: globalThis, document: globalThis.document, location: globalThis.location,
+      copy: globalThis.copy, download: globalThis.__download, MutationObserver: globalThis.MutationObserver,
+      setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
+      now: () => globalThis.performance.now()
+    })`,
+    sandbox
+  )
+
+  for (const bad of ["", "fixture", "../x.json", "a/b.json", 7])
+    assert.throws(() => recorder.snapshot(bad), /file name/)
+
+  assert.equal(downloads.length, 0)
+
+  assert.equal(recorder.snapshot("claude-fixture.json").ok, true)
+
+  assert.equal(copied.length, 0)
+  assert.equal(downloads.length, 1)
+  assert.equal(downloads[0].filename, "claude-fixture.json")
+  assertNoSecrets(downloads[0].json, "download")
+
+  const fixture = JSON.parse(downloads[0].json)
+  const Sanitize = vm.runInContext("MindBridgeSanitize", sandbox)
+  assert.equal(Sanitize.isSanitized(fixture).ok, true)
+
+  // replays too; an invalid name leaves the replay running
+  recorder.startReplay()
+  assert.throws(() => recorder.stopReplay("bad name.json"), /file name/)
+  assert.equal(recorder.recording, true)
+  assert.equal(recorder.stopReplay("claude-replay.json").ok, true)
+  assert.equal(downloads.at(-1).filename, "claude-replay.json")
+
+})
+
+test("snapshot(name.json) refuses when download is unavailable; nothing copied", () => {
+
+  const { sandbox, copied } = paste()
+
+  const bare = vm.runInContext(
+    `MindBridgeRecorder.create({
+      window: globalThis, document: globalThis.document, location: globalThis.location,
+      copy: globalThis.copy, MutationObserver: globalThis.MutationObserver,
+      setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
+      now: () => globalThis.performance.now()
+    })`,
+    sandbox
+  )
+
+  assert.throws(() => bare.snapshot("claude-fixture.json"), /download is not available/)
+  assert.equal(copied.length, 0)
+
+})

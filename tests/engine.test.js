@@ -510,3 +510,136 @@ test("title: site-name suffix removed; else first user message; else Untitled", 
   assert.equal(Engine.titleOf("", [], []), "Untitled")
 
 })
+
+/* ---------- Claude-shaped structure (from a sanitized recording) ---------- */
+
+// Synthetic replica of the recorded claude.ai structure: a feed with a
+// note paragraph and the turn list; the list holds a visually-hidden
+// control, aria-hidden spacers and the turns. Each turn wrapper states its author in a data-* attribute
+// whose name has no "role"/"author" part; some turns carry one extra
+// optional data-* attribute. No real text or attribute names.
+const turn = (author, content, extra = {}) =>
+  h("div", { attrs: { "data-index": "1", "data-testid": "chat-turn", "data-chat-from": author, ...extra } },
+    h("div", { role: "article" },
+      h("div", { attrs: { "data-kind": author === "human" ? "UserMessage" : "AssistantMessage" } },
+        h("p", {}, text(content)))))
+
+const claudeLike = (turns) => h("body", {},
+  h("main", {},
+    h("div", { role: "feed" },
+      h("p", {}, text("Earlier messages are not shown here.")),
+      h("div", {},
+        h("button", { style: { position: "absolute" }, rect: [0, 0, 1, 1] }, text("Jump to the latest")),
+        h("div", { attrs: { "aria-hidden": "true", "data-testid": "spacer" } }),
+        ...turns,
+        h("div", { attrs: { "aria-hidden": "true", "data-testid": "spacer" } })))))
+
+const FIVE = () => [
+  turn("assistant", "First answer text, long enough."),
+  turn("human", "Second turn question?", { "data-edited": "yes" }),
+  turn("assistant", "Third turn answer text here."),
+  turn("human", "Fourth turn question?"),
+  turn("assistant", "Fifth turn, the latest answer.", { "data-last-message": "yes" })
+]
+
+test("Claude-shaped page: role on the turn element itself; all turns kept (G4/G5 pass)", () => {
+
+  const result = run(claudeLike(FIVE()), { title: "Topic - Claude" })
+
+  assert.equal(result.detection.eligible, true, result.detection.failed.join(","))
+  assert.deepEqual(roles(result), ["assistant", "user", "assistant", "user", "assistant"])
+  assert.match(result.detection.reasons.find(r => r.startsWith("roles:")), /^roles: T1,T1,T1,T1,T1$/)
+
+})
+
+test("a last turn with an extra optional attribute is not dropped", () => {
+
+  // exact grouping kept only the 3 identical turns and dropped the
+  // structurally different last one
+  const result = run(claudeLike(FIVE()), { title: "Topic - Claude" })
+
+  assert.equal(result.conversation.messages.length, 5)
+  assert.equal(result.conversation.messages[4].content, "Fifth turn, the latest answer.")
+  assert.ok(!result.detection.reasons.some(r => r.startsWith("role-bearing items outside")))
+
+})
+
+test("structural variation: turns with optional attributes and class tokens group together", () => {
+
+  // one optional attribute or class token per turn: similar to the
+  // group's first turn (Jaccard 0.8)
+  const varied = [
+    turn("human", "Question one is here?"),
+    turn("human", "Question zero is here?", { class: "a" }),
+    turn("assistant", "Answer one is here, longer.", { "data-state": "done" }),
+    turn("human", "Question two is here?", { "data-edited": "yes" }),
+    turn("assistant", "Answer two is here, longer.")
+  ]
+
+  const result = run(claudeLike(varied), { title: "Topic - Claude" })
+
+  assert.equal(result.detection.eligible, true)
+  assert.equal(result.conversation.messages.length, 5)
+  assert.deepEqual(roles(result), ["user", "user", "assistant", "user", "assistant"])
+
+  // beyond the threshold (two extra parts on a small signature): not
+  // grouped, so no message list is guessed at this level
+  const tooVaried = [
+    turn("human", "Question one is here?", { class: "a b" }),
+    turn("assistant", "Answer one is here, longer.", { "data-state": "done" }),
+    turn("human", "Question two is here?", { "data-edited": "yes", "data-x": "1" }),
+    turn("assistant", "Answer two is here, longer.")
+  ]
+
+  assert.equal(run(claudeLike(tooVaried), { title: "Topic - Claude" }).detection.eligible, false)
+
+})
+
+test("a role-bearing item left outside the message span is reported and penalized", () => {
+
+  const turns = [
+    turn("human", "Question one is here?"),
+    turn("assistant", "Answer one is here, longer."),
+    turn("human", "Question two is here?"),
+    turn("assistant", "Answer two is here, longer.")
+  ]
+
+  // the same dissimilar trailing item, with and without its own role word
+  const trailing = (author) =>
+    h("section", { attrs: { class: "x y z", "data-chat-from": author, "data-other": "1" } }, text("A structurally different trailing item."))
+
+  // a third, unrelated item so the trailing one isn't a second message kind
+  const note = () => h("p", {}, text("A visible note before the turns."))
+
+  const plain = run(claudeLike([note(), ...turns, trailing("footer")]), { title: "Topic - Claude" })
+  const withRole = run(claudeLike([note(), ...turns, trailing("assistant")]), { title: "Topic - Claude" })
+
+  assert.equal(plain.conversation.messages.length, 4)
+  assert.equal(withRole.conversation.messages.length, 4)
+  assert.ok(!plain.detection.reasons.some(r => r.startsWith("role-bearing items outside")))
+  assert.ok(withRole.detection.reasons.includes("role-bearing items outside the message span: 1"))
+  assert.ok(withRole.detection.reasons.includes("segmentation anomaly"))
+  assert.ok(withRole.detection.confidence < plain.detection.confidence)
+
+})
+
+test("role words on the element itself only: descendants and non-role values are not evidence", () => {
+
+  // the role word sits on a descendant under a non-role name: unknown
+  const descendant = (content, author) =>
+    h("div", { attrs: { class: "turn" } }, h("span", { attrs: { "data-chat-from": author } }, text(content)))
+
+  const nested = run(chat(descendant("Question here?", "human"), descendant("Answer here, longer.", "assistant")))
+
+  assert.deepEqual(roles(nested), ["unknown", "unknown"])
+  assert.equal(nested.detection.eligible, false)
+
+  // non-role-word values on the element itself: unknown
+  const shaped = (content, kind) => h("div", { attrs: { class: "turn", "data-kind": kind } }, h("p", {}, text(content)))
+
+  const kinds = run(chat(shaped("Question here?", "UserMessage"), shaped("Answer here, longer.", "AssistantMessage")))
+
+  assert.deepEqual(roles(kinds), ["unknown", "unknown"])
+  assert.equal(kinds.detection.eligible, false)
+
+})

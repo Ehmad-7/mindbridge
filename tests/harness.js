@@ -120,7 +120,8 @@ const createWorld = (initialStore = {}) => {
     messages: [{ role: "user", content: text }]
   })
 
-  const openTab = ({ platform = "chatgpt", path: pathname }) => {
+  // shadow: optional stand-in for window.MindBridgeShadow (P3 tap)
+  const openTab = ({ platform = "chatgpt", path: pathname, shadow }) => {
 
     const origin =
       platform === "claude" ? "https://claude.ai" : "https://chatgpt.com"
@@ -224,6 +225,7 @@ const createWorld = (initialStore = {}) => {
     run("src/content/generation.js", tab)
     run("src/content/consent.js", tab)
     tab.MindBridgeConsent.createOverlay = () => view
+    if (shadow) tab.MindBridgeShadow = shadow
     run("src/content/content-script.js", tab)
 
     return {

@@ -49,6 +49,7 @@ globalThis.MindBridgeEngine = (() => {
     linkDensity: 0.3,         // G3
     navigationShare: 0.5,     // G3: "mostly made of" navigation
     dominantShare: 0.6,       // segmentation: share of 1-2 dominant signatures
+    similarity: 0.75,         // segmentation: Jaccard between signatures of one group (5.2)
     shortItem: 15,            // f6: characters
     tinyItem: 5,              // segmentation anomaly: median characters
     chromeMinMessages: 3,     // UI chrome stripping needs this many messages
@@ -183,12 +184,17 @@ globalThis.MindBridgeEngine = (() => {
     name.startsWith("data-") &&
     name.slice(5).split(/[-_.:]/).some(t => t === "author" || t === "role")
 
-  // T1: role-word values of role attributes in the message
+  // T1: role-word values of role attributes in the message, and of
+  // any data-* attribute on the message element itself ("on the
+  // message", 6.1). Descendants count only through role attributes
   const t1Of = (message) => {
     const found = new Set()
     subtree(message, n => {
       for (const [name, value] of Object.entries(n.attrs))
-        if (isRoleAttribute(name) && value !== null && Object.hasOwn(T1_VALUES, value))
+        if (
+          (isRoleAttribute(name) || (n === message && name.startsWith("data-"))) &&
+          value !== null && Object.hasOwn(T1_VALUES, value)
+        )
           found.add(T1_VALUES[value])
     })
     return found
@@ -253,6 +259,12 @@ globalThis.MindBridgeEngine = (() => {
     return [...parts].sort().join("|")
   }
 
+  const jaccard = (a, b) => {
+    let both = 0
+    a.forEach(x => { if (b.has(x)) both++ })
+    return both / (a.size + b.size - both)
+  }
+
   // the list level: element children with text whose 1-2 dominant
   // signatures cover enough of them; single wrappers are descended
   const segment = (candidate, idx) => {
@@ -278,15 +290,25 @@ globalThis.MindBridgeEngine = (() => {
         continue
       }
 
-      const groups = new Map()
+      // group structurally similar items (Jaccard over signature
+      // parts, 5.2): each item joins the first group whose first
+      // member is similar enough, else starts a new group
+      const groupOf = new Map()
+      const leaders = []
       items.forEach(item => {
-        const key = signature(item)
-        groups.set(key, (groups.get(key) || 0) + 1)
+        const parts = new Set(signature(item).split("|"))
+        let leader = leaders.find(l => jaccard(l.parts, parts) >= P.similarity)
+        if (!leader) { leader = { key: leaders.length, parts }; leaders.push(leader) }
+        groupOf.set(item, leader.key)
       })
+
+      const groups = new Map()
+      items.forEach(item => groups.set(groupOf.get(item), (groups.get(groupOf.get(item)) || 0) + 1))
 
       const ranked = [...groups.entries()].sort((a, b) => b[1] - a[1])
       const dominant = new Set(ranked.slice(0, 2).filter(([, n]) => n >= 2 || ranked.length <= 2).map(([k]) => k))
-      const covered = items.filter(i => dominant.has(signature(i))).length
+      const inDominant = (i) => dominant.has(groupOf.get(i))
+      const covered = items.filter(inDominant).length
       const share = covered / items.length
 
       if (share < P.dominantShare || covered < 2)
@@ -294,10 +316,13 @@ globalThis.MindBridgeEngine = (() => {
 
       // from the first to the last dominant item; minority items in
       // between are kept (their role comes from evidence, or unknown)
-      const first = items.findIndex(i => dominant.has(signature(i)))
-      const last = items.length - 1 - [...items].reverse().findIndex(i => dominant.has(signature(i)))
+      const first = items.findIndex(inDominant)
+      const last = items.length - 1 - [...items].reverse().findIndex(inDominant)
 
-      return { list: node, messages: items.slice(first, last + 1), share }
+      // items outside that span are not messages, but are reported
+      const edges = [...items.slice(0, first), ...items.slice(last + 1)]
+
+      return { list: node, messages: items.slice(first, last + 1), share, edges }
 
     }
 
@@ -730,7 +755,11 @@ globalThis.MindBridgeEngine = (() => {
     if (firstTool !== -1 && (firstUser === -1 || firstTool < firstUser)) t4 -= 0.1
 
     const lengths = best.seg.messages.map(m => idx.info.get(m).text)
-    const anomaly = messages.length < 2 || median(lengths) < P.tinyItem ? 0.2 : 0
+    // an item left outside the message span that carries its own role
+    // evidence may be a dropped turn: reported, and penalized
+    const droppedTurns = (best.seg.edges || []).filter(e => ["T1", "T2"].includes(decideRole(e, idx).tier)).length
+
+    const anomaly = messages.length < 2 || median(lengths) < P.tinyItem || droppedTurns > 0 ? 0.2 : 0
     const nearMargin = margin < P.margin * 1.5 ? 0.05 : 0
 
     const confidence = eligible
@@ -745,6 +774,7 @@ globalThis.MindBridgeEngine = (() => {
       `unknown=${unknownShare.toFixed(2)}`,
       ...(t4 ? [`T4=${t4.toFixed(2)}`] : []),
       ...(anomaly ? ["segmentation anomaly"] : []),
+      ...(droppedTurns ? [`role-bearing items outside the message span: ${droppedTurns}`] : []),
       ...(conversationId === null ? ["provisional: no ID-like path segment"] : [])
     ]
 

@@ -1,0 +1,122 @@
+{
+  "format": "mindbridge-fixture",
+  "version": 1,
+  "kind": "page",
+  "meta": {
+    "site": "synthetic",
+    "locale": "en",
+    "synthetic": true,
+    "descriptorVersion": 1,
+    "sanitizerVersion": 1
+  },
+  "page": {
+    "path": "/xxxxx/xxxxxx-xxxx",
+    "title": "Xxx xx xxxxx - Xxxxx",
+    "viewport": { "w": 1280, "h": 800 }
+  },
+  "tree": {
+    "format": "mindbridge-descriptor",
+    "version": 1,
+    "truncated": false,
+    "nodeCount": 22,
+    "root": {
+      "tag": "body", "role": null, "attrs": {}, "text": null,
+      "rect": { "x": 0, "y": 0, "w": 1280, "h": 800 }, "flags": {},
+      "children": [
+        {
+          "tag": "nav", "role": "navigation", "attrs": { "class": "aaaa-aab" }, "text": null,
+          "rect": { "x": 0, "y": 0, "w": 240, "h": 800 }, "flags": { "sticky": true },
+          "children": [
+            {
+              "tag": "a", "role": null, "attrs": {}, "text": null,
+              "rect": { "x": 16, "y": 16, "w": 200, "h": 24 }, "flags": {},
+              "children": [
+                { "tag": "#text", "role": null, "attrs": {}, "text": "Xxxx", "rect": null, "flags": {}, "children": [] }
+              ]
+            },
+            {
+              "tag": "a", "role": null, "attrs": {}, "text": null,
+              "rect": { "x": 16, "y": 48, "w": 200, "h": 24 }, "flags": {},
+              "children": [
+                { "tag": "#text", "role": null, "attrs": {}, "text": "Xxxxx", "rect": null, "flags": {}, "children": [] }
+              ]
+            },
+            {
+              "tag": "a", "role": null, "attrs": {}, "text": null,
+              "rect": { "x": 16, "y": 80, "w": 200, "h": 24 }, "flags": {},
+              "children": [
+                { "tag": "#text", "role": null, "attrs": {}, "text": "Xxxxx", "rect": null, "flags": {}, "children": [] }
+              ]
+            }
+          ]
+        },
+        {
+          "tag": "main", "role": null, "attrs": {}, "text": null,
+          "rect": { "x": 240, "y": 0, "w": 1040, "h": 800 }, "flags": {},
+          "children": [
+            {
+              "tag": "article", "role": null, "attrs": { "class": "aaaaab" }, "text": null,
+              "rect": { "x": 256, "y": 16, "w": 1008, "h": 400 }, "flags": {},
+              "children": [
+                {
+                  "tag": "h1", "role": null, "attrs": {}, "text": null,
+                  "rect": { "x": 256, "y": 16, "w": 1008, "h": 40 }, "flags": {},
+                  "children": [
+                    { "tag": "#text", "role": null, "attrs": {}, "text": "Xxx xx xxxxx x xxxxxxx?", "rect": null, "flags": {}, "children": [] }
+                  ]
+                },
+                {
+                  "tag": "div", "role": null, "attrs": { "class": "aaaaaab" }, "text": null,
+                  "rect": { "x": 256, "y": 72, "w": 1008, "h": 64 }, "flags": {},
+                  "children": [
+                    {
+                      "tag": "span", "role": null, "attrs": { "class": "aaaaac" }, "text": null,
+                      "rect": { "x": 256, "y": 72, "w": 80, "h": 20 }, "flags": {},
+                      "children": [
+                        { "tag": "#text", "role": null, "attrs": {}, "text": "Xxxxx", "rect": null, "flags": {}, "children": [] }
+                      ]
+                    },
+                    {
+                      "tag": "p", "role": null, "attrs": {}, "text": null,
+                      "rect": { "x": 256, "y": 96, "w": 1008, "h": 40 }, "flags": {},
+                      "children": [
+                        { "tag": "#text", "role": null, "attrs": {}, "text": "Xxxxx xxxx xxxx.", "rect": null, "flags": {}, "children": [] }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "tag": "div", "role": null, "attrs": { "class": "aaaaaab" }, "text": null,
+                  "rect": { "x": 256, "y": 152, "w": 1008, "h": 64 }, "flags": {},
+                  "children": [
+                    {
+                      "tag": "span", "role": null, "attrs": { "class": "aaaaac" }, "text": null,
+                      "rect": { "x": 256, "y": 152, "w": 80, "h": 20 }, "flags": {},
+                      "children": [
+                        { "tag": "#text", "role": null, "attrs": {}, "text": "Xxxx", "rect": null, "flags": {}, "children": [] }
+                      ]
+                    },
+                    {
+                      "tag": "p", "role": null, "attrs": {}, "text": null,
+                      "rect": { "x": 256, "y": 176, "w": 1008, "h": 40 }, "flags": {},
+                      "children": [
+                        { "tag": "#text", "role": null, "attrs": {}, "text": "Xx, xxx xxxxxx.", "rect": null, "flags": {}, "children": [] }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected": {
+    "eligible": false,
+    "messageCount": 0,
+    "roles": [],
+    "conversationId": null,
+    "title": null
+  }
+}

@@ -1,0 +1,117 @@
+{
+  "format": "mindbridge-fixture",
+  "version": 1,
+  "kind": "page",
+  "meta": {
+    "site": "synthetic",
+    "locale": "en",
+    "synthetic": true,
+    "descriptorVersion": 1,
+    "sanitizerVersion": 1
+  },
+  "page": {
+    "path": "/c/00000000-0000-0000-0000-000000000001",
+    "title": "Xxxxx xx xxxx - ChatGPT",
+    "viewport": { "w": 1280, "h": 800 }
+  },
+  "tree": {
+    "format": "mindbridge-descriptor",
+    "version": 1,
+    "truncated": false,
+    "nodeCount": 18,
+    "root": {
+      "tag": "body", "role": null, "attrs": {}, "text": null,
+      "rect": { "x": 0, "y": 0, "w": 1280, "h": 800 }, "flags": {},
+      "children": [
+        {
+          "tag": "main", "role": "main", "attrs": { "class": "aaab" }, "text": null,
+          "rect": { "x": 0, "y": 0, "w": 1280, "h": 700 },
+          "flags": { "scrollable": true, "scroll": { "top": 0, "height": 1200, "client": 700 } },
+          "children": [
+            {
+              "tag": "div", "role": null,
+              "attrs": {
+                "class": "aaac",
+                "data-message-author-role": "user",
+                "data-message-id": "00000000-0000-0000-0000-000000000002"
+              },
+              "text": null, "rect": { "x": 640, "y": 16, "w": 600, "h": 48 }, "flags": {},
+              "children": [
+                {
+                  "tag": "span", "role": null, "attrs": {}, "text": null,
+                  "rect": { "x": 640, "y": 16, "w": 1, "h": 1 }, "flags": { "visuallyHidden": true },
+                  "children": [
+                    { "tag": "#text", "role": null, "attrs": {}, "text": "You said", "rect": null, "flags": {}, "children": [] }
+                  ]
+                },
+                { "tag": "#text", "role": null, "attrs": {}, "text": "Xxxxx xx xxx x xxxx?", "rect": null, "flags": {}, "children": [] }
+              ]
+            },
+            {
+              "tag": "div", "role": null,
+              "attrs": {
+                "class": "aaac",
+                "data-message-author-role": "assistant",
+                "data-message-id": "00000000-0000-0000-0000-000000000003"
+              },
+              "text": null, "rect": { "x": 16, "y": 80, "w": 1200, "h": 120 }, "flags": {},
+              "children": [
+                {
+                  "tag": "span", "role": null, "attrs": {}, "text": null,
+                  "rect": { "x": 16, "y": 80, "w": 1, "h": 1 }, "flags": { "visuallyHidden": true },
+                  "children": [
+                    { "tag": "#text", "role": null, "attrs": {}, "text": "Assistant", "rect": null, "flags": {}, "children": [] }
+                  ]
+                },
+                {
+                  "tag": "p", "role": null, "attrs": {}, "text": null,
+                  "rect": { "x": 16, "y": 84, "w": 1200, "h": 24 }, "flags": {},
+                  "children": [
+                    { "tag": "#text", "role": null, "attrs": {}, "text": "Xxxx xx x xxxxxx:", "rect": null, "flags": {}, "children": [] }
+                  ]
+                },
+                {
+                  "tag": "pre", "role": null, "attrs": {}, "text": null,
+                  "rect": { "x": 16, "y": 112, "w": 1200, "h": 48 }, "flags": {},
+                  "children": [
+                    { "tag": "#text", "role": null, "attrs": {}, "text": "xxxxx(0);\n  xxxxxx x;", "rect": null, "flags": {}, "children": [] }
+                  ]
+                },
+                {
+                  "tag": "time", "role": null, "attrs": { "datetime": "2000-01-01T00:00:00.000Z" }, "text": null,
+                  "rect": { "x": 16, "y": 176, "w": 40, "h": 16 }, "flags": {},
+                  "children": [
+                    { "tag": "#text", "role": null, "attrs": {}, "text": "00:00", "rect": null, "flags": {}, "children": [] }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "tag": "form", "role": null, "attrs": {}, "text": null,
+          "rect": { "x": 0, "y": 700, "w": 1280, "h": 100 }, "flags": {},
+          "children": [
+            {
+              "tag": "textarea", "role": null, "attrs": {}, "text": null,
+              "rect": { "x": 16, "y": 716, "w": 1160, "h": 64 }, "flags": { "omitted": "form-control" },
+              "children": []
+            },
+            {
+              "tag": "button", "role": null, "attrs": { "type": "submit", "aria-label": "Xxxx" }, "text": null,
+              "rect": { "x": 1192, "y": 732, "w": 32, "h": 32 }, "flags": {},
+              "children": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected": {
+    "eligible": true,
+    "messageCount": 2,
+    "roles": ["user", "assistant"],
+    "conversationId": "00000000-0000-0000-0000-000000000001",
+    "title": "Xxxxx xx xxxx"
+  }
+}

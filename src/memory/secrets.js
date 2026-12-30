@@ -21,12 +21,13 @@ globalThis.MindBridgeSecrets = (() => {
     value.length >= 8 && /\d/.test(value) && /[A-Za-z]/.test(value)
 
   // [kind, pattern, isSecret?]. A named group "keep" stays in the
-  // text; everything else in the match is replaced. All repeats are
-  // bounded or can't overlap, so matching time stays linear.
+  // text; everything else in the match is replaced. Repeats are
+  // bounded, and a key's body stops at the next "-----", so hostile
+  // text can't make this slow.
   const PATTERNS = [
 
     ["private key",
-      /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]{0,20000}?-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----|[A-Za-z0-9+/=\s]{0,20000})/g],
+      /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:(?:(?!-----)[\s\S]){0,20000}-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----|[A-Za-z0-9+/=\s]{0,20000})/g],
 
     ["API key",
       /(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{20,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{30,}|(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9]))/g],

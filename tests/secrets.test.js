@@ -100,9 +100,20 @@ test("chats: titles and messages are covered, the originals untouched, no values
 
 })
 
+test("a private key cut off before its end is still removed; text after a whole key stays", () => {
+
+  const begin = `${dashes}BEGIN PRIVATE KEY${dashes}\n`
+  const end = `\n${dashes}END PRIVATE KEY${dashes}`
+
+  assert.equal(Secrets.redact(begin + fill(80)), "[REDACTED private key]")
+  assert.equal(Secrets.redact(`${begin}${fill(80)}${end} then ${begin}${fill(80)}${end} done`),
+    "[REDACTED private key] then [REDACTED private key] done")
+
+})
+
 test("large and hostile text is scanned quickly", () => {
 
-  for (const unit of ["password", "a:", "sk-", dashes + "BEGIN PRIVATE KEY" + dashes, "http://a:", "Bearer ", "x", "eyJaaaaaaaaa."]) {
+  for (const unit of ["password", "a:", "sk-", dashes + "BEGIN PRIVATE KEY" + dashes, dashes + "BEGIN PRIVATE KEY" + dashes + "a".repeat(15000), "http://a:", "Bearer ", "x", "eyJaaaaaaaaa."]) {
     const text = unit.repeat(Math.ceil(300000 / unit.length))
     const started = performance.now()
     Secrets.redact(text)

@@ -182,7 +182,10 @@ globalThis.MindBridgeStorage = {
   the conversation was deleted by the user
   ====================================== */
 
-  addChat(chat, generation) {
+  // window: the chat was read from the page, which may show only
+  // part of it (chat.partial: not known to include the first message).
+  // missing: something in it couldn't be read.
+  addChat(chat, generation, { window = false, missing = false } = {}) {
 
     return this._write(state => {
 
@@ -215,12 +218,32 @@ globalThis.MindBridgeStorage = {
           existing => this.keyOf(existing) === key
         )
 
+      if (window) {
+
+        const saved = state.chats[index]
+
+        const { messages, complete } =
+          globalThis.MindBridgeMerge.mergeWindow(
+            saved?.messages || [],
+            chat.messages,
+            { savedComplete: !!saved && !saved.partial, fromStart: !chat.partial }
+          )
+
+        const { partial, ...rest } = chat
+
+        chat = { ...rest, messages, ...((missing || !complete) && { partial: true }) }
+
+        if (saved && this._sameChat(saved, chat) && !!saved.partial === !!chat.partial)
+          return { saved: true, partial: !!chat.partial, changed: false }
+
+      }
+
       if (index >= 0)
         state.chats[index] = chat
       else
         state.chats.push(chat)
 
-      return { saved: true }
+      return { saved: true, partial: !!chat.partial }
 
     })
 

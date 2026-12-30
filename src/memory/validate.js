@@ -124,7 +124,10 @@ globalThis.MindBridgeValidate = (() => {
         // (a future date would make an imported copy always "newer")
         Number.isFinite(timestamp) && timestamp > 0 ? Math.min(timestamp, Date.now()) : Date.now(),
 
-      messages
+      messages,
+
+      // some messages may be missing
+      ...(field(raw, "partial") === true && { partial: true })
 
     }
 

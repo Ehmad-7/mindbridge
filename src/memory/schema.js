@@ -49,7 +49,9 @@ window.MindBridgeSchema = {
             content:
               message.content.trim()
 
-          }))
+          })),
+
+      ...(chat.partial === true && { partial: true })
 
     }))
 

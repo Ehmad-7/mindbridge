@@ -12,7 +12,10 @@ inserted into the page.
 (() => {
 
   // Live = this copy's extension context is still valid
-  const isAlive = () => !!chrome.runtime?.id
+  // and its site wasn't turned off in MindBridge
+  let turnedOff = false
+
+  const isAlive = () => !turnedOff && !!chrome.runtime?.id
 
   // (typeof: a page element with this id would shadow the name)
   if (
@@ -134,6 +137,8 @@ inserted into the page.
         await askWorker({
           type: "MINDBRIDGE_STORE_CHAT",
           chat: normalized,
+          // something on the page couldn't be read
+          missing: chat.missing === true,
           // current when this read began
           generation
         })
@@ -152,7 +157,7 @@ inserted into the page.
       if (!result?.saved)
         return {}
 
-      return { chat: normalized }
+      return { chat: normalized, partial: !!result.partial }
 
     }
 
@@ -178,8 +183,14 @@ inserted into the page.
   const adapter =
     window.MindBridgeAdapters.getActive()
 
+  // from the site's own data, or from the page itself
+  const reader =
+    adapter?.readPage
+      ? window.MindBridgePageCapture
+      : window.MindBridgeCapture
+
   const capture =
-    adapter && window.MindBridgeCapture.create({
+    adapter && reader.create({
 
       adapter,
 
@@ -206,6 +217,23 @@ inserted into the page.
         sender.id !== chrome.runtime.id ||
         !sender.url?.startsWith(chrome.runtime.getURL(""))
       ) return
+
+      if (turnedOff) return
+
+      // the user turned this site off, or Chrome's access was removed
+      if (message?.type === "MINDBRIDGE_SITE_OFF") {
+
+        if (message.platform !== adapter?.platform) return
+
+        turnedOff = true
+
+        capture.stop()
+
+        consent.tombstonesChanged({})
+
+        return
+
+      }
 
       if (message?.type === "MINDBRIDGE_MEMORY_CHANGED") {
 
@@ -234,13 +262,14 @@ inserted into the page.
       const timer =
         setTimeout(() => done(), 8000)
 
-      const done = ({ chat, deleted } = {}) => {
+      const done = ({ chat, deleted, partial } = {}) => {
 
         clearTimeout(timer)
 
         sendResponse({
           synced: !!chat,
           deleted: !!deleted,
+          partial: !!partial,
           title: chat?.title,
           messages: chat?.messages.length || 0
         })

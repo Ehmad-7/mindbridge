@@ -1,5 +1,6 @@
 /* Every script the extension really loads, and its code without comments */
 
+const vm = require("node:vm")
 const { read } = require("./harness")
 
 const manifest = JSON.parse(read("manifest.json"))
@@ -14,13 +15,24 @@ const workerScripts = [
     .flatMap(([, args]) => [...args.matchAll(/"\.\.\/([^"]+)"/g)].map(([, src]) => `src/${src}`))
 ]
 
+// scripts of the sites the user can turn on
+const siteScripts = JSON.parse(vm.runInNewContext(
+  `${read("src/sites.js")};JSON.stringify(MindBridgeSites.flatMap(site => site.scripts || []))`
+))
+
+// everything that runs inside a site's tab
+const CONTENT_FILES = [...new Set([
+  ...manifest.content_scripts.flatMap(s => s.js),
+  ...siteScripts
+])]
+
 const LIVE_FILES = [...new Set([
   ...workerScripts,
   ...pageScripts,
-  ...manifest.content_scripts.flatMap(s => s.js)
+  ...CONTENT_FILES
 ])]
 
 const code = (file) =>
   read(file).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")
 
-module.exports = { LIVE_FILES, code }
+module.exports = { LIVE_FILES, CONTENT_FILES, code }

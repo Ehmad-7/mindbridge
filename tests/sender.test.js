@@ -125,7 +125,7 @@ test("content script: only MindBridge's own pages can ask for a sync", async () 
 
   assert.deepEqual(
     JSON.parse(JSON.stringify(await tab.message({ type: "MINDBRIDGE_SYNC" }))),
-    { synced: true, deleted: false, title: "Chat a", messages: 1 }
+    { synced: true, deleted: false, partial: false, title: "Chat a", messages: 1 }
   )
 
 })

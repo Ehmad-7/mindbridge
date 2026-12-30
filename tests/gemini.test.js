@@ -11,7 +11,7 @@ Run: node --test tests/*.test.js
 const test = require("node:test")
 const assert = require("node:assert/strict")
 const vm = require("node:vm")
-const { read } = require("./harness")
+const { read, createWorld } = require("./harness")
 const { h, text, createDocument, FakeMutationObserver } = require("./fake-dom")
 
 const c = (cls, extra = {}) => ({ attrs: { class: cls, ...extra } })
@@ -270,5 +270,69 @@ test("unchanged pages aren't saved again, and a turned-off site stops", async ()
   page.show(turn(["q9"], [p("a9")]))
   await page.pass(5000)
   assert.equal(page.saved.length, 1)
+
+})
+
+/* ---------- worker ---------- */
+
+const ORIGIN = "https://gemini.google.com/*"
+
+const ID = "0123456789abcdef"
+
+const store = (world, words, extra = {}) =>
+  world.toWorker({
+    type: "MINDBRIDGE_STORE_CHAT",
+    generation: 0,
+    chat: { platform: "gemini", conversationId: ID, title: "T", partial: true, messages: words.map((content, i) => ({ role: i % 2 ? "assistant" : "user", content })) },
+    ...extra
+  }, world.captureSender(`https://gemini.google.com/app/${ID}`))
+
+test("the worker merges what the page shows, and keeps the partial mark right", async () => {
+
+  const world = createWorld({}, { granted: [ORIGIN] })
+
+  const saved = () => world.store.mindbridge_chats[0]
+
+  assert.equal((await store(world, ["q2", "a2"])).ok, true)
+  assert.equal(saved().partial, true)
+
+  await store(world, ["q2", "a2", "q3", "a3"])
+  await store(world, ["q3", "a3"])
+  assert.deepEqual(texts(saved()), ["q2", "a2", "q3", "a3"])
+
+  const full = (extra) => store(world, [], { chat: { platform: "gemini", conversationId: ID, title: "T", messages: ["q1", "a1", "q2", "a2", "q3", "a3"].map((content, i) => ({ role: i % 2 ? "assistant" : "user", content })) }, ...extra })
+
+  await full({ missing: true })
+  assert.equal(saved().partial, true, "something couldn't be read")
+
+  await full()
+  assert.equal(texts(saved()).length, 6)
+  assert.equal(Object.hasOwn(saved(), "partial"), false)
+
+})
+
+test("a site that is off can't save, ask or restore", async () => {
+
+  const world = createWorld()
+
+  assert.equal((await store(world, ["q", "a"])).ok, false)
+  assert.deepEqual(world.keys(), [])
+
+  const from = world.captureSender(`https://gemini.google.com/app/${ID}`)
+
+  for (const type of ["MINDBRIDGE_BEGIN_CAPTURE", "MINDBRIDGE_IS_DELETED", "MINDBRIDGE_RESTORE_CHAT"])
+    assert.equal((await world.toWorker({ type, platform: "gemini", conversationId: ID }, from)).ok, false, type)
+
+})
+
+test("a deleted Gemini chat stays deleted until the user restores it", async () => {
+
+  const world = createWorld({}, { granted: [ORIGIN] })
+
+  await store(world, ["q", "a"])
+  await world.popup({ type: "MINDBRIDGE_DELETE_CHAT", platform: "gemini", conversationId: ID })
+
+  assert.equal((await store(world, ["q", "a"])).result.deleted, true)
+  assert.deepEqual(world.keys(), [])
 
 })

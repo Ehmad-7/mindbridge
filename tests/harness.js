@@ -41,13 +41,40 @@ const EXTENSION_ID = "mindbridge-test"
 
 const extensionUrl = (path) => `chrome-extension://${EXTENSION_ID}/${path}`
 
-const createWorld = (initialStore = {}) => {
+const createWorld = (initialStore = {}, { granted: grantedOrigins = [] } = {}) => {
 
   const store = structuredClone(initialStore)
 
   const accessLevels = []
 
   const panelBehavior = []
+
+  // Chrome's grants for optional sites, and what is registered
+  const granted = new Set(grantedOrigins)
+
+  const registered = []
+
+  const permissionListeners = { added: [], removed: [] }
+
+  const permissions = {
+    contains: async ({ origins }) => origins.every(o => granted.has(o)),
+    // world.answer: what the user picks in Chrome's prompt
+    request: async ({ origins }) => {
+      if (!answers.allow) return false
+      origins.forEach(o => granted.add(o))
+      permissionListeners.added.forEach(fn => fn({ origins }))
+      return true
+    },
+    remove: async ({ origins }) => {
+      origins.forEach(o => granted.delete(o))
+      permissionListeners.removed.forEach(fn => fn({ origins }))
+      return true
+    },
+    onAdded: { addListener(fn) { permissionListeners.added.push(fn) } },
+    onRemoved: { addListener(fn) { permissionListeners.removed.push(fn) } }
+  }
+
+  const answers = { allow: true }
 
   let writeError = null
 
@@ -116,7 +143,15 @@ const createWorld = (initialStore = {}) => {
           return tabs[id].message(message, WORKER)
         }
       },
-      scripting: { executeScript: async () => [] },
+      scripting: {
+        executeScript: async () => [],
+        getRegisteredContentScripts: async ({ ids }) => registered.filter(s => ids.includes(s.id)),
+        registerContentScripts: async (scripts) => { registered.push(...structuredClone(scripts)) },
+        unregisterContentScripts: async ({ ids }) => {
+          ids.forEach(id => registered.splice(registered.findIndex(s => s.id === id), 1))
+        }
+      },
+      permissions,
       sidePanel: { setPanelBehavior: async (behavior) => { panelBehavior.push({ ...behavior }) } }
     }
   }
@@ -377,6 +412,9 @@ const createWorld = (initialStore = {}) => {
     failNextWrite(message) { writeError = message },
     accessLevels,
     panelBehavior,
+    permissions,
+    registered,
+    answers,
     onStorageChange(fn) { storageListeners.push(fn) },
     sentToTabs,
     captureSender,

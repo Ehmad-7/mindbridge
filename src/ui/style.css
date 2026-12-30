@@ -412,3 +412,61 @@ Continue in another AI chat
   display: none;
 
 }
+
+/* =========================================
+AI sites, partial badge
+========================================= */
+
+.site-row {
+
+  display: flex;
+
+  align-items: center;
+
+  justify-content: space-between;
+
+  gap: 10px;
+
+  margin-top: 10px;
+
+  font-size: 14px;
+
+}
+
+.site-button {
+
+  width: auto;
+
+  margin-top: 0;
+
+  padding: 8px 12px;
+
+}
+
+.badge-partial {
+
+  display: inline-block;
+
+  margin: 6px 8px 0 0;
+
+  padding: 2px 8px;
+
+  border: 1px solid #f59e0b;
+
+  border-radius: 999px;
+
+  color: #fbbf24;
+
+  font-size: 12px;
+
+}
+
+.damaged {
+
+  color: #fbbf24;
+
+  font-size: 13px;
+
+  line-height: 1.5;
+
+}

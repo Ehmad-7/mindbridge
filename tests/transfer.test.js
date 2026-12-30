@@ -12,6 +12,7 @@ const { read } = require("./harness")
 
 const load = () => {
   const sandbox = vm.createContext({ crypto: globalThis.crypto })
+  vm.runInContext(read("src/sites.js"), sandbox)
   vm.runInContext(read("src/memory/transfer.js"), sandbox)
   return vm.runInContext("MindBridgeTransfer", sandbox)
 }

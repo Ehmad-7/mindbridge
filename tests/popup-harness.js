@@ -94,6 +94,7 @@ const openPage = async (world, page, url) => {
         onActivated: { addListener(fn) { tab.switched = fn } },
         onUpdated: { addListener() {} }
       },
+      permissions: world.permissions,
       runtime: {
         getURL: (path) => `chrome-extension://mindbridge-test/${path}`,
         sendMessage: (message) => world.toWorker(JSON.parse(JSON.stringify(message)))
@@ -122,6 +123,7 @@ const openPopup = async (world, url) => {
     output: byId.output,
     notice: byId.notice,
     status: () => byId.status.textContent,
+    sites: () => byId.sites.children,
     cards: () => byId.output.all("chat-card"),
     find: (label) => byId.output.children.find(c => c.tag === "button" && c.textContent === label),
     async press(id) { await byId[id].click(); await settle() },

@@ -44,6 +44,9 @@ const textElement = (tag, className, text) => {
 
 }
 
+const PARTIAL_TEXT =
+  "Partial: some messages may be missing. Open this chat on its site, scroll to the very top and wait there a few seconds. MindBridge adds what appears."
+
 /* =========================================
 Render Single Chat
 ========================================= */
@@ -88,6 +91,9 @@ const renderConversation =
   output.appendChild(
     title
   )
+
+  if (chat.partial)
+    output.append(textElement("p", "damaged", PARTIAL_TEXT))
 
   chat.messages.forEach(
     message => {
@@ -153,6 +159,9 @@ const renderChats = (
       textElement("div", "chat-platform", chat.platform),
       textElement("div", "chat-meta", `${chat.messages.length} messages`)
     )
+
+    if (chat.partial)
+      card.append(textElement("span", "badge-partial", "Partial"))
 
     card.addEventListener(
       "click",
@@ -406,11 +415,6 @@ const deleteChat = async (chat, card) => {
 Sync the conversation open in the active tab
 ========================================= */
 
-const SITES = {
-  "chatgpt.com": "ChatGPT",
-  "claude.ai": "Claude"
-}
-
 // -> { tab, site }: the active tab, and the name of the
 // supported AI site open in it (or undefined)
 const activeTab = async () => {
@@ -430,7 +434,7 @@ const activeTab = async () => {
 
   return {
     tab,
-    site: Object.hasOwn(SITES, host) ? SITES[host] : undefined
+    site: window.MindBridgeSites.find(site => site.host === host)?.name
   }
 
 }
@@ -489,7 +493,7 @@ const syncActiveTab = async () => {
   }
 
   if (result?.synced)
-    return { synced: true, text: `Synced "${result.title}" (${result.messages} messages)` }
+    return { synced: true, text: `Synced "${result.title}" (${result.messages} messages on the page${result.partial ? ", saved as partial" : ""})` }
 
   if (result?.deleted)
     return { synced: false, text: "This conversation was deleted from MindBridge · reopen it and choose Restore & Sync to sync it again" }
@@ -769,7 +773,7 @@ const renderContinue = (chat) => {
 
       if (!site) {
 
-        showStatus("This tab isn't ChatGPT or Claude. Use Copy and paste it yourself")
+        showStatus("MindBridge can't insert into this tab. Use Copy and paste it yourself")
 
         return
 
@@ -823,7 +827,7 @@ const renderContinue = (chat) => {
 
     target.textContent = site
       ? `This tab: ${site}. Open a new chat there, then insert. MindBridge never sends it.`
-      : "This tab isn't ChatGPT or Claude. Open one of them to insert, or use Copy for any other AI."
+      : "MindBridge can't insert into this tab. Open an AI site that is on, or use Copy for any other AI."
 
     insertButton.hidden = !site
 
@@ -861,6 +865,9 @@ const renderContinue = (chat) => {
     output.append(label)
 
   }
+
+  if (chat.partial)
+    output.append(textElement("p", "damaged", PARTIAL_TEXT))
 
   update()
 
@@ -974,6 +981,68 @@ document
 
     }
   )
+/* =========================================
+AI sites the user can turn on or off.
+Chrome's own permission is the switch.
+========================================= */
+
+const siteList =
+  document.getElementById(
+    "sites"
+  )
+
+const renderSites = async () => {
+
+  const rows = []
+
+  for (const site of window.MindBridgeSites.filter(s => s.optional)) {
+
+    const on =
+      await chrome.permissions.contains({ origins: site.origins })
+
+    const row = textElement("div", "site-row", "")
+
+    row.append(
+
+      textElement("span", "site-name", `${site.name}: ${on ? "on" : "off"}`),
+
+      // (Chrome's prompt must be asked for directly from the click)
+      button(on ? `Turn off ${site.name}` : `Turn on ${site.name}…`, "secondary site-button", async () => {
+
+        const change =
+          on
+            ? chrome.permissions.remove({ origins: site.origins })
+            : chrome.permissions.request({ origins: site.origins })
+
+        const done = await change.catch(() => false)
+
+        showStatus(
+          on
+            ? done ? `${site.name} is off. Its saved chats stay here` : `Couldn't turn ${site.name} off`
+            : done ? `${site.name} is on. Chats you open there are saved` : `${site.name} stays off`
+        )
+
+        return renderSites()
+
+      })
+
+    )
+
+    rows.push(row)
+
+  }
+
+  siteList.replaceChildren(...rows)
+
+}
+
+// also when changed in Chrome's own settings
+chrome.permissions.onAdded.addListener(() => renderSites())
+
+chrome.permissions.onRemoved.addListener(() => renderSites())
+
+renderSites()
+
 /* =========================================
 Initialize
 ========================================= */

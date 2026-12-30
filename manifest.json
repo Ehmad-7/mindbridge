@@ -21,6 +21,10 @@
     "https://claude.ai/*"
   ],
 
+  "optional_host_permissions": [
+    "https://gemini.google.com/*"
+  ],
+
   "background": {
     "service_worker": "src/background/service-worker.js"
   },

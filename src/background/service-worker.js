@@ -1,7 +1,13 @@
 console.log('MindBridge extension running');
 
 // The only place MindBridge storage is written
-importScripts("../memory/validate.js", "../memory/storage.js");
+importScripts("../sites.js", "../memory/validate.js", "../memory/merge.js", "../memory/storage.js");
+
+const sites = globalThis.MindBridgeSites
+
+const parseUrl = (url) => {
+  try { return new URL(url) } catch { return null }
+}
 
 // By default content scripts can read all of storage.local. Only the
 // worker and extension pages may. (Chrome 102+, see manifest)
@@ -33,7 +39,17 @@ const isRunning = () =>
 
 const injectIntoTab = async (tabId) => {
 
-  for (const script of chrome.runtime.getManifest().content_scripts) {
+  // (the URL is only visible for sites MindBridge has access to)
+  const host = parseUrl((await chrome.tabs.get(tabId)).url)?.host
+
+  const site = sites.find(s => s.host === host)
+
+  if (!site) throw new Error("not a supported site")
+
+  const scripts =
+    site.optional ? [{ js: site.scripts }] : chrome.runtime.getManifest().content_scripts
+
+  for (const script of scripts) {
 
     const [check] =
       await chrome.scripting.executeScript({
@@ -53,15 +69,12 @@ const injectIntoTab = async (tabId) => {
 }
 
 // open tabs of the sites MindBridge captures
-const siteTabs = () => {
+const siteTabs = async () => {
 
-  const matches = [
-    ...new Set(
-      chrome.runtime.getManifest()
-        .content_scripts
-        .flatMap(script => script.matches)
-    )
-  ]
+  const matches = []
+
+  for (const site of sites)
+    if (await isOn(site)) matches.push(...site.origins)
 
   return chrome.tabs.query({ url: matches })
 
@@ -77,6 +90,79 @@ const injectIntoOpenTabs = async () => {
   }
 
 }
+
+/* =========================================
+Optional sites
+
+Chrome's permission is the only switch: a
+site is on while it is granted. Scripts are
+registered to match, also after an extension
+update (which clears them).
+========================================= */
+
+const isOn = async (site) =>
+  !site.optional || chrome.permissions.contains({ origins: site.origins })
+
+const updateSites = async () => {
+
+  for (const site of sites.filter(s => s.optional)) {
+
+    const filter = { ids: [site.platform] }
+
+    const registered =
+      (await chrome.scripting.getRegisteredContentScripts(filter)).length > 0
+
+    const on = await isOn(site)
+
+    if (on && !registered)
+      await chrome.scripting.registerContentScripts([{
+        id: site.platform,
+        matches: site.origins,
+        js: site.scripts,
+        runAt: "document_start"
+      }])
+
+    if (!on && registered)
+      await chrome.scripting.unregisterContentScripts(filter)
+
+  }
+
+}
+
+// one at a time: two runs together would register twice
+let siteUpdates = Promise.resolve()
+
+const queueSiteUpdate = () =>
+  siteUpdates = siteUpdates
+    .then(updateSites)
+    .catch(() => console.log("MindBridge: could not update the site list"))
+
+queueSiteUpdate()
+
+chrome.permissions.onAdded.addListener(() => {
+
+  queueSiteUpdate().then(injectIntoOpenTabs)
+
+})
+
+// Scripts already in open tabs keep running: tell them to stop. The
+// worker refuses their messages anyway (see the listener below).
+chrome.permissions.onRemoved.addListener(async () => {
+
+  queueSiteUpdate()
+
+  for (const site of sites) {
+
+    if (await isOn(site)) continue
+
+    // (without access, tabs can't be searched by address)
+    for (const tab of await chrome.tabs.query({}))
+      chrome.tabs.sendMessage(tab.id, { type: "MINDBRIDGE_SITE_OFF", platform: site.platform })
+        .catch(() => {})
+
+  }
+
+})
 
 chrome.runtime.onInstalled.addListener(() => {
 
@@ -96,22 +182,13 @@ never by what the message says:
 Anything else is ignored.
 ========================================= */
 
-const PLATFORM_HOSTS = {
-  chatgpt: "chatgpt.com",
-  claude: "claude.ai"
-}
-
-const parseUrl = (url) => {
-  try { return new URL(url) } catch { return null }
-}
-
 const isExtensionPage = (sender) =>
   sender.id === chrome.runtime.id &&
   typeof sender.url === "string" &&
   sender.url.startsWith(chrome.runtime.getURL("src/ui/"))
 
-// the platform whose site this capture script runs on, or null
-const platformOf = (sender) => {
+// the site this capture script runs on, or null
+const siteOf = (sender) => {
 
   if (sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0)
     return null
@@ -120,8 +197,7 @@ const platformOf = (sender) => {
 
   if (url?.protocol !== "https:") return null
 
-  return Object.keys(PLATFORM_HOSTS)
-    .find(platform => PLATFORM_HOSTS[platform] === url.host) || null
+  return sites.find(site => site.host === url.host) || null
 
 }
 
@@ -133,9 +209,11 @@ const isOpenIn = (sender, platform, conversationId) => {
 
   const url = parseUrl(sender.tab?.url || sender.url)
 
+  const site = siteOf(sender)
+
   return (
-    platformOf(sender) === platform &&
-    url?.host === PLATFORM_HOSTS[platform] &&
+    !!site && site.platform === platform &&
+    url?.host === site.host &&
     url.pathname.split("/").includes(conversationId)
   )
 
@@ -183,7 +261,11 @@ const captureHandlers = {
 
     // generation current when the capture began (stale if a
     // Clear Memory / replace happened since)
-    return storage.addChat(chat, message.generation)
+    return storage.addChat(chat, message.generation, {
+      // read from a page that may show only part of the chat
+      window: !!siteOf(sender).optional,
+      missing: message.missing === true
+    })
 
   },
 
@@ -268,13 +350,20 @@ chrome.runtime.onMessage.addListener(
 
     const handler =
       isExtensionPage(sender) ? own(pageHandlers, message?.type)
-      : platformOf(sender) ? own(captureHandlers, message?.type)
+      : siteOf(sender) ? own(captureHandlers, message?.type)
       : undefined
 
     if (!handler) return
 
     Promise.resolve()
-      .then(() => handler(message, sender))
+      .then(async () => {
+
+        if (!isExtensionPage(sender) && !(await isOn(siteOf(sender))))
+          throw new Error("this site is turned off")
+
+        return handler(message, sender)
+
+      })
       .then(
         result => {
 

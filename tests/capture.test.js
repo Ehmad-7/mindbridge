@@ -12,7 +12,7 @@ const test = require("node:test")
 const assert = require("node:assert/strict")
 const vm = require("node:vm")
 const { createWorld, settle, read } = require("./harness")
-const { LIVE_FILES, code } = require("./live-files")
+const { LIVE_FILES, CONTENT_FILES, code } = require("./live-files")
 
 const ORG = "00000000-0000-4000-8000-000000000000"
 
@@ -51,7 +51,7 @@ test("forged window messages save nothing and trigger nothing", async () => {
 
 test("no capture script listens to or sends window messages", () => {
 
-  for (const file of JSON.parse(read("manifest.json")).content_scripts.flatMap(s => s.js))
+  for (const file of CONTENT_FILES)
     assert.doesNotMatch(read(file), /postMessage|addEventListener\(\s*["']message["']/, file)
 
 })
@@ -195,7 +195,7 @@ test("live files make network requests in one place only", () => {
 
 test("content scripts never touch extension storage", () => {
 
-  for (const file of JSON.parse(read("manifest.json")).content_scripts.flatMap(s => s.js))
+  for (const file of CONTENT_FILES)
     assert.doesNotMatch(read(file).replace(/\/\*[\s\S]*?\*\//g, ""), /chrome\s*\.\s*storage/, file)
 
 })

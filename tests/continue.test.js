@@ -79,7 +79,7 @@ test("other sites get Copy only, and the panel follows the open tab", async () =
 
   const panel = await openContinue(chat("Hello"), null)
 
-  assert.match(panel.target(), /isn't ChatGPT or Claude/)
+  assert.match(panel.target(), /can't insert into this tab/)
   assert.equal(panel.find("Insert into this chat").hidden, true)
 
   // the tab changed since the button was shown

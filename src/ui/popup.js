@@ -25,7 +25,7 @@ const showStatus = (
 
   statusVersion++
 
-  status.innerText =
+  status.textContent =
     message
 
 }
@@ -51,7 +51,7 @@ Render Single Chat
 const renderConversation =
 (chat) => {
 
-  output.innerHTML = ""
+  output.replaceChildren()
 
   viewingConversation = true
 
@@ -60,7 +60,7 @@ const renderConversation =
       "button"
     )
 
-  backButton.innerText =
+  backButton.textContent =
     "← Back"
 
   backButton.addEventListener(
@@ -82,7 +82,7 @@ const renderConversation =
       "h2"
     )
 
-  title.innerText =
+  title.textContent =
     chat.title
 
   output.appendChild(
@@ -126,15 +126,15 @@ const renderChats = (
 
   if (!chats.length) {
 
-    output.innerHTML =
-
-      `<p>No chats found</p>`
+    output.replaceChildren(
+      textElement("p", "", "No chats found")
+    )
 
     return
 
   }
 
-  output.innerHTML = ""
+  output.replaceChildren()
 
   chats.forEach(chat => {
 
@@ -171,7 +171,7 @@ const renderChats = (
     deleteButton.className =
       "chat-delete"
 
-    deleteButton.innerText =
+    deleteButton.textContent =
       "Delete"
 
     deleteButton.addEventListener(
@@ -298,7 +298,7 @@ const deleteChat = async (chat, card) => {
 
   }
 
-  catch (error) {
+  catch {
 
     console.log("MindBridge: delete failed")
 
@@ -720,7 +720,7 @@ document
 
       }
 
-      catch (error) {
+      catch {
 
         console.log("MindBridge: clear failed")
 

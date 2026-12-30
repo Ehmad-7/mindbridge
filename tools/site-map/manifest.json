@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "MindBridge page recorder (developer tool)",
+  "version": "0.1",
+  "description": "Saves the structure of the open Gemini, DeepSeek or Grok page, with all text masked. Remove it after use.",
+  "minimum_chrome_version": "114",
+  "permissions": ["activeTab", "scripting"],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  },
+  "action": { "default_title": "MindBridge page recorder", "default_popup": "popup.html" }
+}

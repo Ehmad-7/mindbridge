@@ -47,7 +47,11 @@ const createWorld = (initialStore = {}) => {
 
   const accessLevels = []
 
+  const panelBehavior = []
+
   let writeError = null
+
+  const storageListeners = []
 
   const local = {
 
@@ -74,6 +78,8 @@ const createWorld = (initialStore = {}) => {
       Object.entries(values).forEach(([k, v]) => {
         store[k] = structuredClone(v)
       })
+      const changes = Object.fromEntries(Object.keys(values).map(k => [k, {}]))
+      storageListeners.forEach(fn => fn(changes, "local"))
     }
 
   }
@@ -110,7 +116,8 @@ const createWorld = (initialStore = {}) => {
           return tabs[id].message(message, WORKER)
         }
       },
-      scripting: { executeScript: async () => [] }
+      scripting: { executeScript: async () => [] },
+      sidePanel: { setPanelBehavior: async (behavior) => { panelBehavior.push({ ...behavior }) } }
     }
   }
 
@@ -367,6 +374,8 @@ const createWorld = (initialStore = {}) => {
     toWorker,
     failNextWrite(message) { writeError = message },
     accessLevels,
+    panelBehavior,
+    onStorageChange(fn) { storageListeners.push(fn) },
     sentToTabs,
     captureSender,
     popup,

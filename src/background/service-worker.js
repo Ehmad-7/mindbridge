@@ -9,6 +9,12 @@ chrome.storage.local
   .setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })
   .catch(() => console.log("MindBridge: could not lock storage"));
 
+// The toolbar icon opens the side panel. Unlike a popup, it stays
+// open while a file dialog is used. (Chrome 114+, see manifest)
+chrome.sidePanel
+  .setPanelBehavior({ openPanelOnActionClick: true })
+  .catch(() => console.log("MindBridge: could not set up the side panel"));
+
 /* =========================================
 Inject capture into already-open tabs.
 
@@ -84,7 +90,7 @@ Who sent this message?
 Every message is one of two kinds, decided
 by what Chrome reports about the sender,
 never by what the message says:
-- an extension page (the popup)
+- an extension page (the side panel)
 - a capture script in the top frame of a
   supported site
 Anything else is ignored.

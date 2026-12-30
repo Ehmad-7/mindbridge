@@ -10,8 +10,6 @@ body {
 
   font-family: Arial;
 
-  width: 380px;
-
 }
 
 .container {
@@ -78,11 +76,32 @@ button:hover {
 
 #output {
 
-  margin-top: 15px;
+  margin: 15px 0 0;
 
-  max-height: 450px;
+  flex: 1 1 0;
+
+  min-height: 240px;
 
   overflow-y: auto;
+
+  font-family: inherit;
+
+  white-space: normal;
+
+  overflow-wrap: anywhere;
+
+}
+
+/* the list scrolls; buttons, status and questions stay in view */
+.panel .container {
+
+  box-sizing: border-box;
+
+  height: 100vh;
+
+  display: flex;
+
+  flex-direction: column;
 
 }
 
@@ -182,6 +201,8 @@ Messages
 
   line-height: 1.5;
 
+  white-space: pre-wrap;
+
 }
 .chat-delete {
 
@@ -260,12 +281,18 @@ Question before an export
 }
 
 /* =========================================
-Import page (full tab)
+Import page
 ========================================= */
 
-body.page {
+.back {
 
-  width: auto;
+  display: inline-block;
+
+  margin-bottom: 16px;
+
+  color: #60a5fa;
+
+  font-size: 14px;
 
 }
 
@@ -275,7 +302,7 @@ body.page {
 
   margin: 0 auto;
 
-  padding: 32px 16px;
+  padding: 15px;
 
 }
 

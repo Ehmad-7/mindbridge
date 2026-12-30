@@ -1,10 +1,10 @@
 /* =========================================
 MindBridge import page
 
-A full tab, not the popup: Chrome closes the
-popup when the file dialog returns focus to
-the browser, so the popup never received the
-chosen file.
+Runs in the side panel, never in a popup:
+Chrome closes a popup when the file dialog
+returns focus to the browser, so the popup
+never received the chosen file.
 
 file -> size check -> parse -> validate ->
 preview -> the user confirms -> the worker
@@ -191,7 +191,7 @@ validates again and writes.
       actions.replaceChildren(
 
         el("p", "notice-text danger-text",
-          `This removes all ${plural(savedCount, "saved chat")} and keeps only ${plural(incoming, "chat")} from this file. It can't be undone. Use "Backup all chats" in the popup first if you're not sure.`),
+          `This removes all ${plural(savedCount, "saved chat")} and keeps only ${plural(incoming, "chat")} from this file. It can't be undone. Go back and use "Backup all chats" first if you're not sure.`),
 
         button("Yes, replace everything", "danger", () => run("replace")),
 
@@ -254,7 +254,7 @@ validates again and writes.
 
     catch {
 
-      showStatus("Import failed. Open the popup to check your chats, then try again.")
+      showStatus("Import failed. Go back to check your chats, then try again.")
 
     }
 

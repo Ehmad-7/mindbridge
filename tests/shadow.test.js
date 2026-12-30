@@ -214,7 +214,7 @@ test("content-script tap: a throwing shadow can't break capture", async () => {
 
 })
 
-test("manifest: generic files load in a separate ISOLATED entry, no new permissions", () => {
+test("manifest: generic files load in a separate ISOLATED entry; permissions are only the agreed ones", () => {
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"))
 
@@ -222,7 +222,7 @@ test("manifest: generic files load in a separate ISOLATED entry, no new permissi
 
   assert.deepEqual(entry.js, ["src/generic/descriptor.js", "src/generic/engine.js", "src/generic/shadow.js"])
   assert.equal(entry.world, undefined)
-  assert.deepEqual(manifest.permissions, ["storage", "activeTab", "scripting"])
+  assert.deepEqual(manifest.permissions, ["storage", "activeTab", "scripting", "sidePanel"])
   assert.deepEqual(manifest.host_permissions, ["https://chatgpt.com/*", "https://claude.ai/*"])
 
 })

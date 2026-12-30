@@ -22,13 +22,14 @@ const chat = (id, timestamp = 5, texts = ["x"], title = `Chat ${id}`) => ({
 
 const file = (...chats) => JSON.stringify({ app: "MindBridge", chats })
 
-test("the popup opens the import page in a tab and has no file input", async () => {
+test("import opens inside the panel, with a way back, and no new tab", async () => {
 
   const popup = await openPopup(createWorld())
 
   await popup.press("importMemory")
 
-  assert.deepEqual(popup.openedTabs, ["chrome-extension://mindbridge-test/src/ui/import.html"])
+  assert.equal(popup.location.href, "import.html")
+  assert.match(read("src/ui/import.html"), /<a href="popup.html"/)
   assert.doesNotMatch(read("src/ui/popup.html"), /type="file"/)
 
 })

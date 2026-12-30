@@ -290,6 +290,36 @@ const loadChats = async () => {
 }
 
 /* =========================================
+The panel stays open while chats are being
+saved: keep the list current, but never pull
+the user out of an open conversation
+========================================= */
+
+const refreshList = async () => {
+
+  const { chats, damaged } =
+    await readChats()
+
+  if (viewingConversation) return
+
+  const { scrollTop } = output
+
+  renderChats(chats, damaged)
+
+  output.scrollTop = scrollTop
+
+}
+
+chrome.storage.onChanged.addListener(
+  (changes, area) => {
+
+    if (area === "local" && changes.mindbridge_chats)
+      refreshList().catch(() => {})
+
+  }
+)
+
+/* =========================================
 Storage writes go through the service worker
 (single serialized writer)
 ========================================= */
@@ -439,7 +469,7 @@ const syncActiveTab = async () => {
 }
 
 /* =========================================
-On popup open: show saved chats, then sync
+On panel open: show saved chats, then sync
 ========================================= */
 
 const initializePopup = async () => {
@@ -455,11 +485,6 @@ const initializePopup = async () => {
 
   const sync =
     await syncActiveTab()
-
-  // Refresh the list only if something was saved, and never
-  // pull the user out of an open conversation
-  if (sync.synced && !viewingConversation)
-    await loadChats()
 
   // The user deleted/cleared/imported meanwhile: keep their status
   if (statusVersion !== version)
@@ -639,9 +664,7 @@ document
   )
 
 /* =========================================
-Import opens in a full tab: the popup closes
-as soon as a file dialog is used, before it
-receives the file
+Import has its own page, in this same panel
 ========================================= */
 
 document
@@ -650,10 +673,9 @@ document
   )
   .addEventListener(
     "click",
-    () =>
-      chrome.tabs.create({
-        url: chrome.runtime.getURL("src/ui/import.html")
-      })
+    () => {
+      location.href = "import.html"
+    }
   )
 
 /* =========================================

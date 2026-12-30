@@ -7,12 +7,13 @@
 
   "description": "Universal AI memory layer",
 
-  "minimum_chrome_version": "102",
+  "minimum_chrome_version": "114",
 
   "permissions": [
     "storage",
     "activeTab",
-    "scripting"
+    "scripting",
+    "sidePanel"
   ],
 
   "host_permissions": [
@@ -60,6 +61,10 @@
   },
 
   "action": {
-    "default_popup": "src/ui/popup.html"
+    "default_title": "MindBridge"
+  },
+
+  "side_panel": {
+    "default_path": "src/ui/popup.html"
   }
 }

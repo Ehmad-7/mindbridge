@@ -51,9 +51,10 @@ const openPage = async (world, page) => {
 
   const fileNames = []
 
-  const openedTabs = []
+  const location = { href: page }
 
   const sandbox = {
+    location,
     console: { log() {} },
     crypto: globalThis.crypto,
     structuredClone,
@@ -73,12 +74,11 @@ const openPage = async (world, page) => {
       }
     },
     chrome: {
-      storage: { local: { get: async (keys) => Object.fromEntries(
+      storage: { onChanged: { addListener: (fn) => world.onStorageChange(fn) }, local: { get: async (keys) => Object.fromEntries(
         keys.filter(k => k in world.store).map(k => [k, structuredClone(world.store[k])])
       ) } },
       tabs: {
-        query: async () => [{ id: 1 }],
-        create: async ({ url }) => { openedTabs.push(url) }
+        query: async () => [{ id: 1 }]
       },
       runtime: {
         getURL: (path) => `chrome-extension://mindbridge-test/${path}`,
@@ -95,7 +95,7 @@ const openPage = async (world, page) => {
 
   await settle()
 
-  return { byId, exported, fileNames, openedTabs }
+  return { byId, exported, fileNames, location }
 
 }
 

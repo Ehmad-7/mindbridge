@@ -110,6 +110,50 @@ class FakeElement {
     return this.childNodes.map(child => child.textContent).join("")
   }
 
+  /* ---------- simple selectors only: tag, .class, [name="value"],
+     descendants and lists ---------- */
+
+  matches(selector) {
+
+    const one = (el, part) => {
+      const [, tag, rest] = /^([a-z][a-z0-9-]*)?(.*)$/i.exec(part)
+      if (tag && el.localName !== tag) return false
+      const tests = rest.match(/\.[\w-]+|\[[^\]]+\]/g) || []
+      if (tests.join("") !== rest) throw new Error("fake-dom: unsupported selector")
+      return tests.every(t => {
+        if (t[0] === ".") return (el.getAttribute("class") || "").split(/\s+/).includes(t.slice(1))
+        const [name, value] = t.slice(1, -1).split("=")
+        return value === undefined ? el.hasAttribute(name) : el.getAttribute(name) === value.slice(1, -1)
+      })
+    }
+
+    return selector.split(",").some(list => {
+      const parts = list.trim().split(/\s+/)
+      if (!one(this, parts.pop())) return false
+      let up = this.parentNode
+      while (parts.length) {
+        while (up && !(up.nodeType === 1 && one(up, parts.at(-1)))) up = up.parentNode
+        if (!up) return false
+        parts.pop()
+        up = up.parentNode
+      }
+      return true
+    })
+
+  }
+
+  querySelectorAll(selector) {
+    const found = []
+    const visit = (node) => node.childNodes?.forEach(child => {
+      if (child.nodeType === 1 && child.matches(selector)) found.push(child)
+      visit(child)
+    })
+    visit(this)
+    return found
+  }
+
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null }
+
   getBoundingClientRect() {
     if (!this._rect) return { x: 0, y: 0, left: 0, top: 0, width: 0, height: 0 }
     const [x, y, width, height] = this._rect
@@ -138,6 +182,8 @@ const createDocument = (body, { title = "", lang = "en" } = {}) => {
     documentElement: html,
     body,
     title,
+    querySelectorAll: (selector) => html.querySelectorAll(selector),
+    querySelector: (selector) => html.querySelector(selector),
     getElementById(id) {
       let found = null
       walk(html, node => {

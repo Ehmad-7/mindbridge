@@ -29,8 +29,8 @@ globalThis.MindBridgeExport = (() => {
       .join("")
       .replace(/^-+|-+$/g, "") || "chat"
 
-  const chatFileName = (chat) =>
-    `mindbridge-${safeName(chat.title)}-${day(chat.timestamp)}.json`
+  const chatFileName = (chat, extension = "json") =>
+    `mindbridge-${safeName(chat.title)}-${day(chat.timestamp)}.${extension}`
 
   const backupFileName = (count, now = Date.now()) =>
     `mindbridge-backup-all-${count}-chats-${day(now)}.json`

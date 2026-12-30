@@ -211,6 +211,23 @@ const renderChats = (
       }
     )
 
+    const continueButton =
+      textElement("button", "chat-continue", "Continue in…")
+
+    continueButton.addEventListener(
+      "click",
+      (event) => {
+
+        // don't open the conversation
+        event.stopPropagation()
+
+        return continueOne(chat.platform, chat.conversationId)
+
+      }
+    )
+
+    card.appendChild(continueButton)
+
     card.appendChild(exportButton)
 
     card.appendChild(deleteButton)
@@ -389,12 +406,14 @@ const deleteChat = async (chat, card) => {
 Sync the conversation open in the active tab
 ========================================= */
 
-const SUPPORTED_HOSTS = [
-  "chatgpt.com",
-  "claude.ai"
-]
+const SITES = {
+  "chatgpt.com": "ChatGPT",
+  "claude.ai": "Claude"
+}
 
-const syncActiveTab = async () => {
+// -> { tab, site }: the active tab, and the name of the
+// supported AI site open in it (or undefined)
+const activeTab = async () => {
 
   const [tab] =
     await chrome.tabs.query({
@@ -409,52 +428,63 @@ const syncActiveTab = async () => {
     host = new URL(tab?.url).hostname
   } catch {}
 
-  const supported =
-    SUPPORTED_HOSTS.some(
-      h => host === h || host.endsWith(`.${h}`)
-    )
+  return {
+    tab,
+    site: Object.hasOwn(SITES, host) ? SITES[host] : undefined
+  }
 
-  if (!supported)
-    return { synced: false, text: "Current page is not a supported AI chat" }
+}
 
-  const requestSync = () =>
-    chrome.tabs.sendMessage(
-      tab.id,
-      { type: "MINDBRIDGE_SYNC" }
-    )
+// Ask the content script in a tab. Throws if there is none.
+const askTab = async (tab, message) => {
 
-  let result
+  const ask = () =>
+    chrome.tabs.sendMessage(tab.id, message, { frameId: 0 })
 
   try {
 
-    result = await requestSync()
+    return await ask()
 
   }
 
   catch {
 
     // No live content script (tab opened before install /
-    // re-enable): inject capture once, then retry
-    try {
+    // re-enable): inject it once, then retry
+    const injected =
+      await chrome.runtime.sendMessage({
+        type: "MINDBRIDGE_INJECT_TAB",
+        tabId: tab.id
+      })
 
-      const injected =
-        await chrome.runtime.sendMessage({
-          type: "MINDBRIDGE_INJECT_TAB",
-          tabId: tab.id
-        })
+    if (!injected?.ok)
+      throw new Error(injected?.error)
 
-      if (!injected?.ok)
-        throw new Error(injected?.error)
+    return ask()
 
-      result = await requestSync()
+  }
 
-    }
+}
 
-    catch {
+const syncActiveTab = async () => {
 
-      return { synced: false, text: "Refresh the AI page once to enable sync" }
+  const { tab, site } =
+    await activeTab()
 
-    }
+  if (!site)
+    return { synced: false, text: "Current page is not a supported AI chat" }
+
+  let result
+
+  try {
+
+    result = await askTab(tab, { type: "MINDBRIDGE_SYNC" })
+
+  }
+
+  catch {
+
+    return { synced: false, text: "Refresh the AI page once to enable sync" }
 
   }
 
@@ -531,11 +561,11 @@ const notice =
     "notice"
   )
 
-const download = (fileName, text) => {
+const download = (fileName, text, type = "application/json") => {
 
   const url =
     URL.createObjectURL(
-      new Blob([text], { type: "application/json" })
+      new Blob([text], { type })
     )
 
   const a =
@@ -619,13 +649,16 @@ const exportChats = (kind, chats, damaged = 0) => {
 
 }
 
+// read again: the chat may have changed since the list was drawn
+const findChat = async (platform, conversationId) =>
+  (await readChats()).chats.find(c =>
+    c.platform === platform && c.conversationId === conversationId
+  )
+
 const exportOne = async (platform, conversationId) => {
 
-  // read again: the chat may have changed since the list was drawn
   const chat =
-    (await readChats()).chats.find(c =>
-      c.platform === platform && c.conversationId === conversationId
-    )
+    await findChat(platform, conversationId)
 
   if (!chat) {
 
@@ -662,6 +695,230 @@ document
 
     }
   )
+
+/* =========================================
+Continue a saved chat in another AI chat.
+The user sees the exact text first, and
+always sends it themselves.
+========================================= */
+
+const INSERT_RESULTS = {
+
+  "inserted": site =>
+    `Added to ${site}. Nothing was sent: write your request at the end, then send it yourself`,
+
+  "not-empty": site =>
+    `The message box in ${site} already has text, so nothing was changed. Empty it and try again, or use Copy`,
+
+  "no-box": site =>
+    `MindBridge couldn't find the message box in ${site}. Use Copy and paste it yourself`,
+
+  "unconfirmed": site =>
+    `MindBridge couldn't confirm that all of the text went into ${site}. Check the message box before you send, or empty it and use Copy`
+
+}
+
+// updates the shown site while the view is open
+let showTarget = async () => {}
+
+const renderContinue = (chat) => {
+
+  const Transfer = window.MindBridgeTransfer
+
+  viewingConversation = true
+
+  notice.replaceChildren()
+
+  const original = Transfer.clean(chat)
+
+  const { chats: [redacted], counts } =
+    window.MindBridgeSecrets.redactChats([original])
+
+  // hidden unless the user chooses otherwise
+  let hideSecrets = counts.size > 0
+
+  let box
+
+  const target = textElement("p", "continue-target", "")
+
+  const shortened = textElement("p", "notice-text", "")
+
+  const preview = textElement("div", "continue-preview", "")
+
+  const chosen = () => hideSecrets ? redacted : original
+
+  const update = () => {
+
+    box = Transfer.forBox(chosen())
+
+    preview.textContent = box.text
+
+    shortened.textContent =
+      box.shortened && `Long chat, shortened: ${box.shortened}. To give the AI everything, download the full chat and attach that file instead.`
+
+  }
+
+  const insertButton = button("Insert into this chat", "notice-main", async () => {
+
+    insertButton.disabled = true
+
+    try {
+
+      // the tab that is open now, not when the view was drawn
+      const { tab, site } = await activeTab()
+
+      if (!site) {
+
+        showStatus("This tab isn't ChatGPT or Claude. Use Copy and paste it yourself")
+
+        return
+
+      }
+
+      const response =
+        await askTab(tab, { type: "MINDBRIDGE_INSERT", text: box.text })
+
+      const describe =
+        INSERT_RESULTS[response?.result] || INSERT_RESULTS.unconfirmed
+
+      showStatus(describe(site))
+
+    }
+
+    catch {
+
+      showStatus("Couldn't reach this page. Refresh it and try again, or use Copy")
+
+    }
+
+    finally {
+
+      insertButton.disabled = false
+
+    }
+
+  })
+
+  const copyButton = button("Copy", "secondary", async () => {
+
+    try {
+
+      await navigator.clipboard.writeText(box.text)
+
+      showStatus("Copied. Paste it into the message box of any AI chat")
+
+    }
+
+    catch {
+
+      showStatus("Copy failed. Select the text below and copy it yourself")
+
+    }
+
+  })
+
+  showTarget = async () => {
+
+    const { site } = await activeTab()
+
+    target.textContent = site
+      ? `This tab: ${site}. Open a new chat there, then insert. MindBridge never sends it.`
+      : "This tab isn't ChatGPT or Claude. Open one of them to insert, or use Copy for any other AI."
+
+    insertButton.hidden = !site
+
+  }
+
+  output.replaceChildren(
+    button("← Back", "", () => loadChats()),
+    textElement("h2", "", `Continue "${original.title}"`),
+    target
+  )
+
+  if (counts.size) {
+
+    const label = textElement("label", "import-choice", "")
+
+    const check = textElement("input", "import-check", "")
+
+    check.type = "checkbox"
+
+    check.checked = true
+
+    check.addEventListener("change", () => {
+
+      hideSecrets = check.checked
+
+      update()
+
+    })
+
+    label.append(
+      check,
+      textElement("span", "notice-text", `Hide likely secrets (${window.MindBridgeSecrets.describe(counts)}). This check can miss some.`)
+    )
+
+    output.append(label)
+
+  }
+
+  update()
+
+  output.append(shortened, insertButton, copyButton)
+
+  if (box.shortened)
+    output.append(
+      button("Download the full chat to attach", "secondary", () => {
+
+        download(
+          // always named after the redacted title
+          window.MindBridgeExport.chatFileName(redacted, "txt"),
+          Transfer.forFile(chosen()),
+          "text/plain"
+        )
+
+        showStatus("Full chat downloaded. Attach that file in the AI chat")
+
+      })
+    )
+
+  output.append(
+    textElement("p", "chat-meta", "Preview: exactly this text"),
+    preview
+  )
+
+  output.scrollTop = 0
+
+  showStatus("Check the text, then insert or copy it")
+
+  return showTarget()
+
+}
+
+const continueOne = async (platform, conversationId) => {
+
+  const chat =
+    await findChat(platform, conversationId)
+
+  if (!chat) {
+
+    showStatus("This chat is no longer saved")
+
+    return
+
+  }
+
+  return renderContinue(chat)
+
+}
+
+chrome.tabs.onActivated.addListener(() => showTarget())
+
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+
+  if (change.url || change.status) showTarget()
+
+})
 
 /* =========================================
 Import has its own page, in this same panel

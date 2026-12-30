@@ -224,7 +224,8 @@ Messages
 
 }
 
-.chat-export {
+.chat-export,
+.chat-continue {
 
   width: auto;
 
@@ -369,5 +370,45 @@ Import page
 .danger-text {
 
   color: #fca5a5;
+
+}
+
+/* =========================================
+Continue in another AI chat
+========================================= */
+
+.continue-target {
+
+  margin: 0 0 10px;
+
+  font-size: 14px;
+
+  line-height: 1.5;
+
+}
+
+.continue-preview {
+
+  margin-top: 8px;
+
+  padding: 10px;
+
+  border: 1px solid #1f2937;
+
+  border-radius: 10px;
+
+  background: #111827;
+
+  font-size: 13px;
+
+  line-height: 1.5;
+
+  white-space: pre-wrap;
+
+}
+
+[hidden] {
+
+  display: none;
 
 }

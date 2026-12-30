@@ -43,7 +43,7 @@ class Element {
 
 }
 
-const openPage = async (world, page) => {
+const openPage = async (world, page, url) => {
 
   const byId = {}
 
@@ -53,8 +53,14 @@ const openPage = async (world, page) => {
 
   const location = { href: page }
 
+  // the active tab, and what the panel sent to it
+  const tab = { url, sent: [], reply: () => ({ result: "inserted" }) }
+
+  const copied = []
+
   const sandbox = {
     location,
+    navigator: { clipboard: { writeText: async (text) => { copied.push(text) } } },
     console: { log() {} },
     crypto: globalThis.crypto,
     structuredClone,
@@ -78,7 +84,15 @@ const openPage = async (world, page) => {
         keys.filter(k => k in world.store).map(k => [k, structuredClone(world.store[k])])
       ) } },
       tabs: {
-        query: async () => [{ id: 1 }]
+        // without permission for a site, Chrome gives no URL
+        query: async () => [{ id: 1, ...(tab.url && { url: tab.url }) }],
+        sendMessage: async (id, message) => {
+          if (message.type === "MINDBRIDGE_SYNC") return { synced: false }
+          tab.sent.push(message)
+          return tab.reply()
+        },
+        onActivated: { addListener(fn) { tab.switched = fn } },
+        onUpdated: { addListener() {} }
       },
       runtime: {
         getURL: (path) => `chrome-extension://mindbridge-test/${path}`,
@@ -95,13 +109,13 @@ const openPage = async (world, page) => {
 
   await settle()
 
-  return { byId, exported, fileNames, location }
+  return { byId, exported, fileNames, location, tab, copied }
 
 }
 
-const openPopup = async (world) => {
+const openPopup = async (world, url) => {
 
-  const { byId, ...page } = await openPage(world, "src/ui/popup.html")
+  const { byId, ...page } = await openPage(world, "src/ui/popup.html", url)
 
   return {
     ...page,
@@ -109,6 +123,7 @@ const openPopup = async (world) => {
     notice: byId.notice,
     status: () => byId.status.textContent,
     cards: () => byId.output.all("chat-card"),
+    find: (label) => byId.output.children.find(c => c.tag === "button" && c.textContent === label),
     async press(id) { await byId[id].click(); await settle() },
     async choose(label) {
       await byId.notice.children.find(c => c.textContent === label).click()

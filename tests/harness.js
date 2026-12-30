@@ -324,6 +324,8 @@ const createWorld = (initialStore = {}) => {
 
       hold,
 
+      replaceInsert(fn) { tab.MindBridgeInsert.insert = fn },
+
       // a message sent to the tab; undefined = ignored
       message: (message, sender = POPUP) =>
         new Promise(resolve => {

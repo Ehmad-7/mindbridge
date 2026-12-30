@@ -38,6 +38,7 @@
         "src/memory/schema.js",
         "src/content/consent.js",
         "src/content/capture.js",
+        "src/content/insert.js",
         "src/content/content-script.js"
       ],
       "run_at": "document_start"

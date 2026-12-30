@@ -215,6 +215,20 @@ inserted into the page.
 
       }
 
+      if (message?.type === "MINDBRIDGE_INSERT") {
+
+        if (!adapter || typeof message.text !== "string") return
+
+        window.MindBridgeInsert.insert(adapter.messageBox, message.text)
+          .then(
+            result => sendResponse({ result }),
+            () => sendResponse({ result: "unconfirmed" })
+          )
+
+        return true
+
+      }
+
       if (message?.type !== "MINDBRIDGE_SYNC") return
 
       const timer =

@@ -17,6 +17,15 @@ var ChatGPTAdapter = {
   },
 
   /* =====================================
+  The message box, best match first
+  ====================================== */
+
+  messageBox: [
+    'form[data-chatgpt-composer] div.ProseMirror[contenteditable="true"]',
+    '#prompt-textarea'
+  ],
+
+  /* =====================================
   Which responses carry a conversation
   ====================================== */
 

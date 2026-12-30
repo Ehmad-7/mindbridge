@@ -17,6 +17,15 @@ var ClaudeAdapter = {
   },
 
   /* =====================================
+  The message box, best match first
+  ====================================== */
+
+  messageBox: [
+    '[data-testid="chat-input"][contenteditable="true"]',
+    'div.ProseMirror[contenteditable="true"]'
+  ],
+
+  /* =====================================
   Which responses carry a conversation
   ====================================== */
 

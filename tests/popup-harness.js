@@ -1,14 +1,14 @@
 /* =========================================
-Runs the real popup scripts (popup.html's
-own list) against a harness world, with
-just enough DOM for popup.js. innerHTML and
+Runs the real extension pages (each HTML
+file's own script list) against a harness
+world, with just enough DOM for them. innerHTML and
 innerText throw, so using them fails a test.
 ========================================= */
 
 const vm = require("node:vm")
 const { read, settle } = require("./harness")
 
-const POPUP_FILES = [...read("src/ui/popup.html").matchAll(/<script src="([^"]+)"/g)]
+const scriptsOf = (page) => [...read(page).matchAll(/<script src="([^"]+)"/g)]
   .map(([, src]) => src.startsWith("../") ? `src/${src.slice(3)}` : `src/ui/${src}`)
 
 class Element {
@@ -43,13 +43,15 @@ class Element {
 
 }
 
-const openPopup = async (world) => {
+const openPage = async (world, page) => {
 
   const byId = {}
 
   const exported = []     // text of each file
 
   const fileNames = []
+
+  const openedTabs = []
 
   const sandbox = {
     console: { log() {} },
@@ -62,9 +64,6 @@ const openPopup = async (world) => {
       createObjectURL: (blob) => { exported.push(blob.text); return `blob:${exported.length - 1}` },
       revokeObjectURL() {}
     }),
-    FileReader: class {
-      readAsText(file) { setTimeout(() => this.onload({ target: { result: file.text } })) }
-    },
     document: {
       getElementById: (id) => (byId[id] ||= new Element("div")),
       createElement: (tag) => {
@@ -77,8 +76,12 @@ const openPopup = async (world) => {
       storage: { local: { get: async (keys) => Object.fromEntries(
         keys.filter(k => k in world.store).map(k => [k, structuredClone(world.store[k])])
       ) } },
-      tabs: { query: async () => [{ id: 1 }] },
+      tabs: {
+        query: async () => [{ id: 1 }],
+        create: async ({ url }) => { openedTabs.push(url) }
+      },
       runtime: {
+        getURL: (path) => `chrome-extension://mindbridge-test/${path}`,
         sendMessage: (message) => world.toWorker(JSON.parse(JSON.stringify(message)))
       }
     }
@@ -88,28 +91,58 @@ const openPopup = async (world) => {
   sandbox.globalThis = sandbox
   vm.createContext(sandbox)
 
-  POPUP_FILES.forEach(file => vm.runInContext(read(file), sandbox, { filename: file }))
+  scriptsOf(page).forEach(file => vm.runInContext(read(file), sandbox, { filename: file }))
 
   await settle()
 
+  return { byId, exported, fileNames, openedTabs }
+
+}
+
+const openPopup = async (world) => {
+
+  const { byId, ...page } = await openPage(world, "src/ui/popup.html")
+
   return {
+    ...page,
     output: byId.output,
     notice: byId.notice,
-    async choose(label) {
-      await byId.notice.children.find(c => c.textContent === label).click()
-      await settle()
-    },
     status: () => byId.status.textContent,
     cards: () => byId.output.all("chat-card"),
     async press(id) { await byId[id].click(); await settle() },
-    async importText(text) {
-      await byId.importFile.listeners.change({ target: { files: [{ text }] } })
+    async choose(label) {
+      await byId.notice.children.find(c => c.textContent === label).click()
       await settle()
-    },
-    exported,
-    fileNames
+    }
   }
 
 }
 
-module.exports = { openPopup }
+const openImport = async (world) => {
+
+  const { byId } = await openPage(world, "src/ui/import.html")
+
+  const find = (label) => {
+    const [actions] = byId.preview.all("import-actions")
+    return actions?.children.find(c => c.tag === "button" && c.textContent === label)
+  }
+
+  return {
+    preview: byId.preview,
+    input: byId.file,
+    status: () => byId.status.textContent,
+    rows: (status) => byId.preview.all("import-row").filter(r => r.className.endsWith(` ${status}`)),
+    boxes: () => byId.preview.all("import-check"),
+    has: (label) => !!find(label),
+    async pick(text, size = text.length) {
+      byId.file.files = [{ size, text: async () => text }]
+      byId.file.value = "C:\\fakepath\\x.json"
+      await byId.file.listeners.change({ target: byId.file })
+      await settle()
+    },
+    async choose(label) { await find(label).click(); await settle() }
+  }
+
+}
+
+module.exports = { openPopup, openImport }

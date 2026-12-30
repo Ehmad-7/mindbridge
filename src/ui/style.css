@@ -258,3 +258,89 @@ Question before an export
   background: #1d4ed8;
 
 }
+
+/* =========================================
+Import page (full tab)
+========================================= */
+
+body.page {
+
+  width: auto;
+
+}
+
+.page .container {
+
+  max-width: 640px;
+
+  margin: 0 auto;
+
+  padding: 32px 16px;
+
+}
+
+.import-summary {
+
+  font-size: 14px;
+
+}
+
+.import-row {
+
+  flex: 1;
+
+  min-width: 0;
+
+  background: #111827;
+
+  border: 1px solid #1f2937;
+
+  border-radius: 12px;
+
+  padding: 12px;
+
+  margin-top: 10px;
+
+  overflow-wrap: anywhere;
+
+}
+
+.import-status {
+
+  margin-top: 6px;
+
+  font-size: 12px;
+
+  color: #cbd5e1;
+
+}
+
+.import-choice {
+
+  display: flex;
+
+  align-items: center;
+
+  gap: 10px;
+
+  cursor: pointer;
+
+}
+
+.import-actions {
+
+  margin: 16px 0;
+
+}
+
+.danger {
+
+  background: #7f1d1d;
+
+}
+
+.danger-text {
+
+  color: #fca5a5;
+
+}

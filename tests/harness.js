@@ -47,6 +47,8 @@ const createWorld = (initialStore = {}) => {
 
   const accessLevels = []
 
+  let writeError = null
+
   const local = {
 
     async setAccessLevel({ accessLevel }) { accessLevels.push(accessLevel) },
@@ -64,6 +66,11 @@ const createWorld = (initialStore = {}) => {
     },
 
     async set(values) {
+      if (writeError) {
+        const error = new Error(writeError)
+        writeError = null
+        throw error
+      }
       Object.entries(values).forEach(([k, v]) => {
         store[k] = structuredClone(v)
       })
@@ -358,6 +365,7 @@ const createWorld = (initialStore = {}) => {
   return {
     store,
     toWorker,
+    failNextWrite(message) { writeError = message },
     accessLevels,
     sentToTabs,
     captureSender,

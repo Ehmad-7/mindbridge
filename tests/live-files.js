@@ -4,7 +4,8 @@ const { read } = require("./harness")
 
 const manifest = JSON.parse(read("manifest.json"))
 
-const popupScripts = [...read("src/ui/popup.html").matchAll(/<script src="([^"]+)"/g)]
+const pageScripts = ["src/ui/popup.html", "src/ui/import.html"]
+  .flatMap(page => [...read(page).matchAll(/<script src="([^"]+)"/g)])
   .map(([, src]) => src.startsWith("../") ? `src/${src.slice(3)}` : `src/ui/${src}`)
 
 const workerScripts = [
@@ -15,7 +16,7 @@ const workerScripts = [
 
 const LIVE_FILES = [...new Set([
   ...workerScripts,
-  ...popupScripts,
+  ...pageScripts,
   ...manifest.content_scripts.flatMap(s => s.js)
 ])]
 

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+
+<html lang="en">
+
+<head>
+
+  <meta charset="utf-8">
+
+  <title>
+    MindBridge import
+  </title>
+
+  <link rel="stylesheet" href="style.css">
+
+</head>
+
+<body class="page">
+
+  <div class="container">
+
+    <h1>
+      Import chats
+    </h1>
+
+    <p class="subtitle">
+      Choose a MindBridge file: one chat or a backup. Nothing is saved until you confirm.
+    </p>
+
+    <input
+      type="file"
+      id="file"
+      accept=".json,application/json"
+      aria-label="MindBridge file"
+    />
+
+    <div id="status" role="status"></div>
+
+    <div id="preview"></div>
+
+  </div>
+
+  <script src="../memory/validate.js"></script>
+
+  <script src="../memory/storage.js"></script>
+
+  <script src="../memory/schema.js"></script>
+
+  <script src="import.js"></script>
+
+</body>
+
+</html>

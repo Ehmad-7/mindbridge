@@ -11,6 +11,7 @@ values, so they are safe to show or log.
 globalThis.MindBridgeValidate = (() => {
 
   const LIMITS = Object.freeze({
+    fileBytes: 25000000,
     chats: 10000,
     messages: 50000,          // per chat
     chatCharacters: 8000000,  // per chat; storage.local holds about 10 MB

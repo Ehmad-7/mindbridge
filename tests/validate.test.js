@@ -10,7 +10,7 @@ const test = require("node:test")
 const assert = require("node:assert/strict")
 const vm = require("node:vm")
 const { createWorld, read } = require("./harness")
-const { openPopup } = require("./popup-harness")
+const { openPopup, openImport } = require("./popup-harness")
 
 const sandbox = vm.createContext({})
 vm.runInContext(read("src/memory/validate.js"), sandbox)
@@ -107,18 +107,19 @@ test("the worker refuses every malformed capture and import; memory unchanged", 
 
 })
 
-test("popup import: polluted or malformed files are rejected with a reason", async () => {
+test("import page: polluted or malformed files are rejected with a reason", async () => {
 
   const world = createWorld({ mindbridge_chats: [chat({ conversationId: "keep" })] })
-  const popup = await openPopup(world)
+  const page = await openImport(world)
 
   for (const text of [
     "{not json", "null", "[]", '{"chats":[]}', '{"chats":[null]}',
     `{"__proto__":{"x":1},"chats":[${JSON.stringify(chat())}]}`,
     `{"chats":[{"__proto__":{"x":1},"platform":"chatgpt","conversationId":"a","messages":[]}]}`
   ]) {
-    await popup.importText(text)
-    assert.match(popup.status(), /^Import rejected: .*Memory was not changed\.$/, text)
+    await page.pick(text)
+    assert.equal(page.preview.children.length, 0)
+    assert.match(page.status(), /^Import rejected: .*Memory was not changed\.$/, text)
     assert.deepEqual(world.keys(), ["chatgpt:keep"])
   }
 
@@ -135,10 +136,11 @@ test("an export can be imported again unchanged", async () => {
   await from.press("backupAll")
 
   const world = createWorld()
-  const to = await openPopup(world)
-  await to.importText(from.exported[0])
+  const to = await openImport(world)
+  await to.pick(from.exported[0])
+  await to.choose("Import: add to my saved chats")
 
-  assert.equal(to.status(), "2 chats imported")
+  assert.match(to.status(), /2 added/)
   assert.deepEqual(world.store.mindbridge_chats.map(({ schemaVersion, ...rest }) => rest), chats)
 
 })

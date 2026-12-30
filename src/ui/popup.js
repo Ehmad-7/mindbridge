@@ -639,7 +639,9 @@ document
   )
 
 /* =========================================
-Import Memory
+Import opens in a full tab: the popup closes
+as soon as a file dialog is used, before it
+receives the file
 ========================================= */
 
 document
@@ -648,104 +650,10 @@ document
   )
   .addEventListener(
     "click",
-    () => {
-
-      document
-        .getElementById(
-          "importFile"
-        )
-        .click()
-
-    }
-  )
-
-// its message is safe to show: validation errors never contain values
-class ImportError extends Error {}
-
-/* =========================================
-Handle Import
-========================================= */
-
-document
-  .getElementById(
-    "importFile"
-  )
-  .addEventListener(
-    "change",
-    async (event) => {
-
-      const file =
-        event.target.files[0]
-
-      if (!file)
-        return
-
-      const reader =
-        new FileReader()
-
-      reader.onload =
-        async (e) => {
-
-          try {
-
-            let importedData
-
-            try {
-              importedData = JSON.parse(e.target.result)
-            } catch {
-              throw new ImportError("the file is not valid JSON")
-            }
-
-            // Validate BEFORE anything reaches storage: an invalid
-            // import must not change chats or tombstones
-            let valid
-
-            try {
-              window.MindBridgeValidate.rejectDangerousKeys(importedData)
-              valid = window.MindBridgeValidate.chats(importedData?.chats)
-            } catch (error) {
-              throw new ImportError(error.message)
-            }
-
-            const chats =
-
-              window
-                .MindBridgeSchema
-                .normalizeChats(
-                  valid
-                )
-
-            const result =
-              await writeStorage({
-                type: "MINDBRIDGE_IMPORT",
-                chats
-              })
-
-            await loadChats()
-
-            showStatus(
-              `${result.added + result.updated + result.restored} chats imported`
-            )
-
-          }
-
-          catch (error) {
-
-            console.log("MindBridge: import failed")
-
-            showStatus(
-              error instanceof ImportError
-                ? `Import rejected: ${error.message}. Memory was not changed.`
-                : "Import failed. Memory was not changed."
-            )
-
-          }
-
-        }
-
-      reader.readAsText(file)
-
-    }
+    () =>
+      chrome.tabs.create({
+        url: chrome.runtime.getURL("src/ui/import.html")
+      })
   )
 
 /* =========================================

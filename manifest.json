@@ -7,6 +7,8 @@
 
   "description": "Universal AI memory layer",
 
+  "minimum_chrome_version": "102",
+
   "permissions": [
     "storage",
     "activeTab",
@@ -52,6 +54,10 @@
       "run_at": "document_idle"
     }
   ],
+
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  },
 
   "action": {
     "default_popup": "src/ui/popup.html"

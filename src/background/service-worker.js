@@ -3,6 +3,12 @@ console.log('MindBridge extension running');
 // The only place MindBridge storage is written
 importScripts("../memory/storage.js");
 
+// By default content scripts can read all of storage.local. Only the
+// worker and extension pages may. (Chrome 102+, see manifest)
+chrome.storage.local
+  .setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })
+  .catch(() => console.log("MindBridge: could not lock storage"));
+
 /* =========================================
 Inject capture into already-open tabs.
 

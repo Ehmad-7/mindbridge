@@ -45,7 +45,11 @@ const createWorld = (initialStore = {}) => {
 
   const store = structuredClone(initialStore)
 
+  const accessLevels = []
+
   const local = {
+
+    async setAccessLevel({ accessLevel }) { accessLevels.push(accessLevel) },
 
     async get(keys) {
       const list =
@@ -353,6 +357,7 @@ const createWorld = (initialStore = {}) => {
   return {
     store,
     toWorker,
+    accessLevels,
     sentToTabs,
     captureSender,
     popup,

@@ -208,3 +208,23 @@ test("content scripts never touch extension storage", () => {
     assert.doesNotMatch(read(file).replace(/\/\*[\s\S]*?\*\//g, ""), /chrome\s*\.\s*storage/, file)
 
 })
+
+test("the worker locks storage to trusted contexts as it starts", () => {
+
+  assert.deepEqual(createWorld().accessLevels, ["TRUSTED_CONTEXTS"])
+
+  // the lock needs this Chrome version
+  assert.ok(Number(JSON.parse(read("manifest.json")).minimum_chrome_version) >= 102)
+
+})
+
+test("extension pages: own scripts only, no network", () => {
+
+  const policy = JSON.parse(read("manifest.json")).content_security_policy.extension_pages
+
+  assert.match(policy, /default-src 'none'/)
+  assert.match(policy, /script-src 'self'(;|$)/)
+  assert.match(policy, /connect-src 'none'/)
+  assert.doesNotMatch(policy, /unsafe|https?:|\*/)
+
+})

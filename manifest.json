@@ -33,7 +33,6 @@
         "src/adapters/chatgptAdapter.js",
         "src/adapters/claudeAdapter.js",
         "src/memory/schema.js",
-        "src/content/generation.js",
         "src/content/consent.js",
         "src/content/capture.js",
         "src/content/content-script.js"

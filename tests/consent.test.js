@@ -2,7 +2,7 @@
 Content script: restore consent + race
 safety, end to end through the real
 content-script.js, consent.js,
-generation.js, service worker and storage
+capture.js, service worker and storage
 (mocked chrome; see harness.js)
 
 Run: node --test tests/*.test.js

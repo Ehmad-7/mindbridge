@@ -25,7 +25,7 @@ window.MindBridgeCapture = {
   create({
     adapter,
     isAlive,        // () -> false once the extension was reloaded
-    begin,          // () -> marker for "this read started now"
+    begin,          // () -> Promise<marker>, taken before the read starts
     save            // (chat, marker) -> Promise<result>
   }) {
 

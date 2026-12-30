@@ -40,7 +40,8 @@ const injectIntoTab = async (tabId) => {
 
 }
 
-const injectIntoOpenTabs = async () => {
+// open tabs of the sites MindBridge captures
+const siteTabs = () => {
 
   const matches = [
     ...new Set(
@@ -50,10 +51,13 @@ const injectIntoOpenTabs = async () => {
     )
   ]
 
-  const tabs =
-    await chrome.tabs.query({ url: matches })
+  return chrome.tabs.query({ url: matches })
 
-  for (const tab of tabs) {
+}
+
+const injectIntoOpenTabs = async () => {
+
+  for (const tab of await siteTabs()) {
 
     // discarded / loading / error pages can refuse injection
     await injectIntoTab(tab.id).catch(() => {})
@@ -142,6 +146,25 @@ Message handlers (single listener)
 // from capture scripts, about the conversation open in their tab
 const captureHandlers = {
 
+  // asked before each read. A Clear Memory / import after this makes
+  // the number stale, so a read in flight across it is dropped
+  MINDBRIDGE_BEGIN_CAPTURE: () =>
+    storage.getGeneration(),
+
+  // does the open conversation still have a tombstone?
+  MINDBRIDGE_IS_DELETED: (message, sender) => {
+
+    const platform = String(message.platform)
+
+    const conversationId = String(message.conversationId)
+
+    if (!isOpenIn(sender, platform, conversationId))
+      throw new Error("conversation is not open in this tab")
+
+    return storage.isDeleted(platform, conversationId)
+
+  },
+
   MINDBRIDGE_STORE_CHAT: (message, sender) => {
 
     const { chat } = message
@@ -208,6 +231,23 @@ const pageHandlers = {
 
 }
 
+// Tell open tabs that tombstones may have changed, so a consent
+// prompt that no longer applies is withdrawn. Carries no data.
+const TOMBSTONE_CHANGES = new Set([
+  "MINDBRIDGE_CLEAR",
+  "MINDBRIDGE_IMPORT",
+  "MINDBRIDGE_RESTORE_CHAT"
+])
+
+const notifyTabs = async () => {
+
+  for (const tab of await siteTabs())
+    // tabs without a live content script can't receive it
+    chrome.tabs.sendMessage(tab.id, { type: "MINDBRIDGE_MEMORY_CHANGED" })
+      .catch(() => {})
+
+}
+
 const own = (handlers, type) =>
   Object.hasOwn(handlers, type) ? handlers[type] : undefined
 
@@ -225,7 +265,14 @@ chrome.runtime.onMessage.addListener(
     Promise.resolve()
       .then(() => handler(message, sender))
       .then(
-        result => sendResponse({ ok: true, result }),
+        result => {
+
+          sendResponse({ ok: true, result })
+
+          if (TOMBSTONE_CHANGES.has(message.type))
+            notifyTabs().catch(() => {})
+
+        },
         error => sendResponse({ ok: false, error: error?.message || String(error) })
       )
 

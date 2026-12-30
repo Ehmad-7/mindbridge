@@ -201,3 +201,10 @@ test("live files make network requests in one place only", () => {
   }
 
 })
+
+test("content scripts never touch extension storage", () => {
+
+  for (const file of JSON.parse(read("manifest.json")).content_scripts.flatMap(s => s.js))
+    assert.doesNotMatch(read(file).replace(/\/\*[\s\S]*?\*\//g, ""), /chrome\s*\.\s*storage/, file)
+
+})

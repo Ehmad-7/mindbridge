@@ -26,69 +26,59 @@ inserted into the page.
     "MindBridge content script active"
   )
 
-  // storage keys (see src/memory/storage.js)
-  const GENERATION_KEY = "mindbridge_generation"
+  // Memory lives in the service worker. This script has no storage
+  // access: it asks, and learns only about its own conversation.
+  const askWorker = async (message) => {
 
-  const DELETED_KEY = "mindbridge_deleted"
+    const response =
+      await chrome.runtime.sendMessage(message)
+
+    if (!response?.ok)
+      throw new Error("the worker refused")
+
+    return response.result
+
+  }
 
   /* =========================================
-  Generation tracking (race safety) and the
-  restore-consent prompt
+  Restore-consent prompt
   ========================================= */
-
-  const storageListeners = []
-
-  chrome.storage.onChanged.addListener((changes, area) => {
-
-    if (area !== "local" || !isAlive()) return
-
-    storageListeners.forEach(listener => listener(changes))
-
-  })
-
-  const generations =
-    window.MindBridgeGeneration.create({
-
-      read: async () =>
-        (await chrome.storage.local.get(GENERATION_KEY))[GENERATION_KEY],
-
-      subscribe: (record) =>
-        storageListeners.push(changes => {
-          if (GENERATION_KEY in changes)
-            record(changes[GENERATION_KEY].newValue)
-        })
-
-    })
 
   const consent =
     window.MindBridgeConsent.createController({
 
       view: window.MindBridgeConsent.createOverlay(),
 
-      restore: async (platform, conversationId) => {
-
-        const response =
-          await chrome.runtime.sendMessage({
-            type: "MINDBRIDGE_RESTORE_CHAT",
-            platform,
-            conversationId
-          })
-
-        if (!response?.ok)
-          throw new Error(response?.error || "no response")
-
-        return response.result
-
-      },
+      restore: (platform, conversationId) =>
+        askWorker({
+          type: "MINDBRIDGE_RESTORE_CHAT",
+          platform,
+          conversationId
+        }),
 
       sync: () => capture?.sync()
 
     })
 
-  storageListeners.push(changes => {
-    if (DELETED_KEY in changes)
-      consent.tombstonesChanged(changes[DELETED_KEY].newValue || {})
-  })
+  // Clear Memory, import or a restore happened somewhere: withdraw
+  // the prompt if its conversation isn't deleted any more
+  const checkPrompt = async () => {
+
+    const { prompt } = consent.state
+
+    if (!prompt) return
+
+    const deleted =
+      await askWorker({
+        type: "MINDBRIDGE_IS_DELETED",
+        platform: prompt.platform,
+        conversationId: prompt.conversationId
+      })
+
+    if (!deleted && consent.state.prompt === prompt)
+      consent.tombstonesChanged({})
+
+  }
 
   window.navigation?.addEventListener(
     "currententrychange",
@@ -103,7 +93,7 @@ inserted into the page.
   ========================================= */
 
   const handleIncomingChat =
-  async (chat, startedAt) => {
+  async (chat, generation) => {
 
     try {
 
@@ -140,22 +130,17 @@ inserted into the page.
       try { window.MindBridgeShadow?.observeStructured(normalized) }
       catch {}
 
-      await generations.ready
-
-      const response =
-        await chrome.runtime.sendMessage({
+      const result =
+        await askWorker({
           type: "MINDBRIDGE_STORE_CHAT",
           chat: normalized,
-          // generation current when this read began
-          generation: generations.at(startedAt)
+          // current when this read began
+          generation
         })
-
-      if (!response?.ok)
-        throw new Error(response?.error || "no response")
 
       // Individually deleted: refused. Offer to restore it (once
       // per visit; only an explicit click restores it)
-      if (response.result?.deleted) {
+      if (result?.deleted) {
 
         consent.deleted(normalized)
 
@@ -164,7 +149,7 @@ inserted into the page.
       }
 
       // e.g. dropped as stale (started before a Clear Memory)
-      if (!response.result?.saved)
+      if (!result?.saved)
         return {}
 
       return { chat: normalized }
@@ -201,7 +186,7 @@ inserted into the page.
 
       isAlive,
 
-      begin: () => performance.now(),
+      begin: () => askWorker({ type: "MINDBRIDGE_BEGIN_CAPTURE" }),
 
       save: handleIncomingChat
 
@@ -210,7 +195,7 @@ inserted into the page.
   capture?.start()
 
   /* =========================================
-  Popup sync request
+  Messages from MindBridge itself
   ========================================= */
 
   chrome.runtime.onMessage.addListener(
@@ -220,9 +205,18 @@ inserted into the page.
       // only MindBridge's own pages may ask
       if (
         sender.id !== chrome.runtime.id ||
-        !sender.url?.startsWith(chrome.runtime.getURL("")) ||
-        message?.type !== "MINDBRIDGE_SYNC"
+        !sender.url?.startsWith(chrome.runtime.getURL(""))
       ) return
+
+      if (message?.type === "MINDBRIDGE_MEMORY_CHANGED") {
+
+        checkPrompt().catch(() => {})
+
+        return
+
+      }
+
+      if (message?.type !== "MINDBRIDGE_SYNC") return
 
       const timer =
         setTimeout(() => done(), 8000)

@@ -129,3 +129,35 @@ test("content script: only MindBridge's own pages can ask for a sync", async () 
   )
 
 })
+
+/* ---------- what a site's tab can learn ---------- */
+
+test("a tab can ask about its own conversation only", async () => {
+
+  const world = createWorld({ mindbridge_deleted: { "chatgpt:a": 1, "chatgpt:b": 1 } })
+
+  const ask = (id, url) =>
+    world.toWorker({ type: "MINDBRIDGE_IS_DELETED", platform: "chatgpt", conversationId: id }, world.captureSender(url))
+
+  assert.equal((await ask("a", "https://chatgpt.com/c/a")).result, true)
+  assert.equal((await ask("c", "https://chatgpt.com/c/c")).result, false)
+  assert.equal((await ask("b", "https://chatgpt.com/c/a")).ok, false)
+
+})
+
+test("messages to tabs carry no chats, titles or IDs", async () => {
+
+  const world = createWorld()
+  world.openTab({ path: "/c/a" })
+
+  await store(world, world.captureSender("https://chatgpt.com/c/a"))
+  await world.popup({ type: "MINDBRIDGE_DELETE_CHAT", platform: "chatgpt", conversationId: "a" })
+  await world.popup({ type: "MINDBRIDGE_IMPORT", chats: [world.chatFor("chatgpt", "b")] })
+  await world.popup({ type: "MINDBRIDGE_CLEAR" })
+  await settle()
+
+  assert.ok(world.sentToTabs.length)
+  world.sentToTabs.forEach(message =>
+    assert.deepEqual(JSON.parse(JSON.stringify(message)), { type: "MINDBRIDGE_MEMORY_CHANGED" }))
+
+})

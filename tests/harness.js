@@ -8,8 +8,9 @@ sandboxes with a mocked chrome API:
   manifest's capture entry, against a fake
   site API (fetch) with synthetic chats
 
-One shared chrome.storage.local fires
-onChanged to every tab, like Chrome does.
+chrome.storage.local exists in the worker
+only, as in Chrome once content scripts are
+locked out of it.
 This is a model of Chrome, not Chrome:
 it proves the logic, not browser behavior.
 ========================================= */
@@ -44,8 +45,6 @@ const createWorld = (initialStore = {}) => {
 
   const store = structuredClone(initialStore)
 
-  const changeListeners = []
-
   const local = {
 
     async get(keys) {
@@ -61,15 +60,9 @@ const createWorld = (initialStore = {}) => {
     },
 
     async set(values) {
-      const changes = {}
       Object.entries(values).forEach(([k, v]) => {
-        changes[k] = { oldValue: store[k], newValue: structuredClone(v) }
         store[k] = structuredClone(v)
       })
-      // Chrome delivers onChanged asynchronously
-      setTimeout(() =>
-        changeListeners.forEach(fn => fn(structuredClone(changes), "local"))
-      )
     }
 
   }
@@ -77,6 +70,12 @@ const createWorld = (initialStore = {}) => {
   /* ---------- service worker ---------- */
 
   let swOnMessage = null
+
+  const WORKER = { id: EXTENSION_ID, url: extensionUrl("src/background/service-worker.js") }
+
+  const tabs = []         // open tabs, by id
+
+  const sentToTabs = []   // every message the worker sent to a tab
 
   const sw = {
     ...timers,
@@ -93,7 +92,13 @@ const createWorld = (initialStore = {}) => {
         onMessage: { addListener(fn) { swOnMessage = fn } },
         getManifest: () => ({ content_scripts: [] })
       },
-      tabs: { query: async () => [] },
+      tabs: {
+        query: async () => tabs.map((_, id) => ({ id })),
+        sendMessage: async (id, message) => {
+          sentToTabs.push(message)
+          return tabs[id].message(message, WORKER)
+        }
+      },
       scripting: { executeScript: async () => [] }
     }
   }
@@ -244,10 +249,7 @@ const createWorld = (initialStore = {}) => {
       },
       removeEventListener() {},
       chrome: {
-        storage: {
-          local,
-          onChanged: { addListener(fn) { changeListeners.push(fn) } }
-        },
+        // no storage: content scripts must not need it
         runtime: {
           id: EXTENSION_ID,
           getURL: extensionUrl,
@@ -277,7 +279,7 @@ const createWorld = (initialStore = {}) => {
       run(file, tab)
     }
 
-    return {
+    const api = {
 
       clock,
       view,
@@ -337,6 +339,10 @@ const createWorld = (initialStore = {}) => {
 
     }
 
+    tabs.push(api)
+
+    return api
+
   }
 
   const keys = () =>
@@ -347,6 +353,7 @@ const createWorld = (initialStore = {}) => {
   return {
     store,
     toWorker,
+    sentToTabs,
     captureSender,
     popup,
     openTab,

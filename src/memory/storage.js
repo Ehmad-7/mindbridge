@@ -1,7 +1,9 @@
 /* =========================================
 MindBridge storage
 
-Reads (getChats) may run anywhere.
+Reads (getChats) run in the worker and in
+extension pages. Content scripts never
+touch storage; they ask the worker.
 WRITES run only in the service worker, so
 there is exactly one serialized write queue:
 popup and content scripts send messages to
@@ -42,12 +44,27 @@ globalThis.MindBridgeStorage = {
   },
 
   /* =====================================
-  Get Chats (read-only, any context)
+  Read-only (worker and extension pages)
   ====================================== */
 
   async getChats() {
 
     return (await this._readState()).chats
+
+  },
+
+  async getGeneration() {
+
+    return (await this._readState()).generation
+
+  },
+
+  async isDeleted(platform, conversationId) {
+
+    return Object.hasOwn(
+      (await this._readState()).deleted,
+      this.keyOf({ platform, conversationId })
+    )
 
   },
 

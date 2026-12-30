@@ -119,22 +119,24 @@ Render Chat Cards
 ========================================= */
 
 const renderChats = (
-  chats
+  chats,
+  damaged = 0
 ) => {
 
   viewingConversation = false
 
-  if (!chats.length) {
+  output.replaceChildren()
 
-    output.replaceChildren(
-      textElement("p", "", "No chats found")
+  // never hide lost data silently
+  if (damaged)
+    output.append(
+      textElement("p", "damaged", `${damaged} damaged saved ${damaged === 1 ? "record" : "records"} can't be shown or exported. Clear Memory removes them.`)
     )
 
-    return
-
-  }
-
-  output.replaceChildren()
+  if (!chats.length)
+    output.append(
+      textElement("p", "", "No chats found")
+    )
 
   chats.forEach(chat => {
 
@@ -195,12 +197,40 @@ const renderChats = (
 }
 
 /* =========================================
+Read saved chats. A damaged record is
+counted, and can't break the others.
+========================================= */
+
+const readChats = async () => {
+
+  const valid = []
+
+  let damaged = 0
+
+  for (const raw of await window.MindBridgeStorage.getChats()) {
+
+    try {
+      valid.push(window.MindBridgeValidate.chat(raw))
+    } catch {
+      damaged++
+    }
+
+  }
+
+  return {
+    chats: window.MindBridgeSchema.normalizeChats(valid),
+    damaged
+  }
+
+}
+
+/* =========================================
 Load + render saved chats
 ========================================= */
 
 const loadChats = async () => {
 
-  let rawChats =
+  const rawChats =
     await window
       .MindBridgeStorage
       .getChats()
@@ -208,16 +238,11 @@ const loadChats = async () => {
   // Legacy chats without an ID would get a fresh random ID on
   // every render (and so could never be deleted). Have the
   // service worker persist stable IDs first.
-  if (rawChats.some(chat => !chat?.conversationId)) {
+  if (rawChats.some(chat => chat && !chat.conversationId)) {
 
     try {
 
       await writeStorage({ type: "MINDBRIDGE_MIGRATE" })
-
-      rawChats =
-        await window
-          .MindBridgeStorage
-          .getChats()
 
     }
 
@@ -230,15 +255,10 @@ const loadChats = async () => {
 
   }
 
-  const chats =
+  const { chats, damaged } =
+    await readChats()
 
-    window
-      .MindBridgeSchema
-      .normalizeChats(
-        rawChats
-      )
-
-  renderChats(chats)
+  renderChats(chats, damaged)
 
   return chats
 
@@ -422,7 +442,7 @@ const initializePopup = async () => {
 
   // Fresh count, never the one read before the sync started
   const total =
-    (await window.MindBridgeStorage.getChats()).length
+    (await readChats()).chats.length
 
   showStatus(
     `${total} chats loaded · ${sync.text}`
@@ -464,19 +484,8 @@ document
     "click",
     async () => {
 
-      const rawChats =
-
-        await window
-          .MindBridgeStorage
-          .getChats()
-
-      const chats =
-
-        window
-          .MindBridgeSchema
-          .normalizeChats(
-            rawChats
-          )
+      const { chats, damaged } =
+        await readChats()
 
       const exportData = {
 
@@ -539,7 +548,9 @@ document
       )
 
       showStatus(
-        `${chats.length} chats exported`
+        damaged
+          ? `${chats.length} chats exported · ${damaged} damaged not exported`
+          : `${chats.length} chats exported`
       )
 
     }
@@ -566,49 +577,8 @@ document
     }
   )
 
-/* =========================================
-Validate an import file (MindBridge export)
-Returns a problem description, or null
-========================================= */
-
+// its message is safe to show: validation errors never contain values
 class ImportError extends Error {}
-
-const isNonEmptyString = (value) =>
-  typeof value === "string" && value.trim().length > 0
-
-const validateImport = (data) => {
-
-  if (!Array.isArray(data?.chats))
-    return "no \"chats\" list found (is this a MindBridge export?)"
-
-  if (!data.chats.length)
-    return "the file contains no conversations"
-
-  for (const [index, chat] of data.chats.entries()) {
-
-    const label = `conversation #${index + 1}`
-
-    if (!chat || typeof chat !== "object")
-      return `${label} is not an object`
-
-    if (!isNonEmptyString(chat.platform))
-      return `${label} has no platform`
-
-    if (!isNonEmptyString(chat.conversationId))
-      return `${label} has no conversationId`
-
-    if (!Array.isArray(chat.messages))
-      return `${label} has no messages list`
-
-    if (!chat.messages.every(m => typeof m?.role === "string" && typeof m?.content === "string"))
-      return `${label} has malformed messages`
-
-  }
-
-  // (duplicate identities are allowed; storage keeps the last copy)
-  return null
-
-}
 
 /* =========================================
 Handle Import
@@ -646,18 +616,21 @@ document
 
             // Validate BEFORE anything reaches storage: an invalid
             // import must not change chats or tombstones
-            const problem =
-              validateImport(importedData)
+            let valid
 
-            if (problem)
-              throw new ImportError(problem)
+            try {
+              window.MindBridgeValidate.rejectDangerousKeys(importedData)
+              valid = window.MindBridgeValidate.chats(importedData?.chats)
+            } catch (error) {
+              throw new ImportError(error.message)
+            }
 
             const chats =
 
               window
                 .MindBridgeSchema
                 .normalizeChats(
-                  importedData.chats
+                  valid
                 )
 
             const result =

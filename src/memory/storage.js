@@ -39,7 +39,8 @@ globalThis.MindBridgeStorage = {
 
   keyOf(chat) {
 
-    return `${chat.platform}:${chat.conversationId}`
+    // (a damaged record must not block every later write)
+    return `${chat?.platform}:${chat?.conversationId}`
 
   },
 

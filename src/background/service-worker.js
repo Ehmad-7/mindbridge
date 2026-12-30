@@ -1,7 +1,7 @@
 console.log('MindBridge extension running');
 
 // The only place MindBridge storage is written
-importScripts("../memory/storage.js");
+importScripts("../memory/validate.js", "../memory/storage.js");
 
 // By default content scripts can read all of storage.local. Only the
 // worker and extension pages may. (Chrome 102+, see manifest)
@@ -135,13 +135,7 @@ const isOpenIn = (sender, platform, conversationId) => {
 
 }
 
-const isValidChat = (chat) =>
-
-  chat &&
-  typeof chat.platform === "string" &&
-  typeof chat.conversationId === "string" &&
-  chat.conversationId.length > 0 &&
-  Array.isArray(chat.messages)
+const validate = globalThis.MindBridgeValidate
 
 const storage = globalThis.MindBridgeStorage
 
@@ -173,9 +167,9 @@ const captureHandlers = {
 
   MINDBRIDGE_STORE_CHAT: (message, sender) => {
 
-    const { chat } = message
+    const chat = validate.chat(message.chat)
 
-    if (!isValidChat(chat))
+    if (!chat.messages.length)
       throw new Error("invalid chat")
 
     if (!isOpenIn(sender, chat.platform, chat.conversationId))
@@ -215,19 +209,10 @@ const pageHandlers = {
   MINDBRIDGE_CLEAR: () =>
     storage.clearChats(),
 
-  MINDBRIDGE_IMPORT: (message) => {
-
-    // Never replace memory with nothing or with malformed data
-    if (
-      !Array.isArray(message.chats) ||
-      !message.chats.length ||
-      !message.chats.every(isValidChat)
-    )
-      throw new Error("invalid import data")
-
-    return storage.importChats(message.chats)
-
-  },
+  // Never replace memory with nothing or with malformed data:
+  // everything is validated before storage is touched
+  MINDBRIDGE_IMPORT: (message) =>
+    storage.importChats(validate.chats(message.chats)),
 
   MINDBRIDGE_MIGRATE: () =>
     storage.migrate(),

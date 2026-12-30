@@ -110,7 +110,8 @@ const createWorld = (initialStore = {}) => {
   sw.globalThis = sw
   sw.window = sw
   vm.createContext(sw)
-  sw.importScripts = () => run("src/memory/storage.js", sw)
+  sw.importScripts = (...files) =>
+    files.forEach(file => run(file.replace("../", "src/"), sw))
   run("src/background/service-worker.js", sw)
 
   // what Chrome reports about each kind of sender

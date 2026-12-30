@@ -643,3 +643,218 @@ test("role words on the element itself only: descendants and non-role values are
   assert.equal(kinds.detection.eligible, false)
 
 })
+
+/* ---------- nested turns (each turn container holds a user + assistant pair) ---------- */
+
+// a chat-site-shaped message: role on an h4 label inside, content after
+const part = (role, content) =>
+  h("div", {}, h("h4", { attrs: { "data-conversation-role": role } }, text(role === "user" ? "You said:" : "Reply said:")),
+    h("div", {}, h("p", {}, text(content))))
+
+// repeated turn container -> single wrappers -> the pair's own parent
+const turnBox = (n, ...parts) =>
+  h("div", { attrs: { "data-chat-turn": "" } },
+    h("div", { attrs: { "data-turn-key": "" } },
+      h("div", { attrs: { "data-turn-state": "" } }, h("div", {}, ...parts))))
+
+const pair = (n) => [part("user", `Question number ${n} here?`), part("assistant", `Answer number ${n}, somewhat longer.`)]
+
+const thread = (turns, style) =>
+  h("body", {}, h("main", {}, h("div", { attrs: { role: "region" } }, h("div", style ? { style } : {}, ...turns))))
+
+test("nested turns: repeated turn containers are split into their user and assistant messages", () => {
+
+  const result = run(thread([turnBox(1, ...pair(1)), turnBox(2, ...pair(2)), turnBox(3, ...pair(3))]))
+
+  assert.equal(result.detection.eligible, true, result.detection.failed.join(","))
+  assert.deepEqual(roles(result), ["user", "assistant", "user", "assistant", "user", "assistant"])
+  assert.ok(result.conversation.messages[2].content.includes("Question number 2 here?"))
+  assert.ok(result.detection.reasons.includes("nested turns: 3"))
+  assert.ok(result.detection.gates.G7)
+
+})
+
+test("nested turns: an incomplete last turn is kept as its own message", () => {
+
+  const result = run(thread([turnBox(1, ...pair(1)), turnBox(2, ...pair(2)), turnBox(3, part("user", "Question number 3 here?"))]))
+
+  assert.deepEqual(roles(result), ["user", "assistant", "user", "assistant", "user"])
+  assert.equal(result.detection.eligible, true, result.detection.failed.join(","))
+
+})
+
+test("nested turns: unlabelled items inside a turn are kept (unknown), not dropped", () => {
+
+  const extra = () => h("div", {}, h("p", {}, text("Unlabelled block in between")))
+
+  const turns = [1, 2, 3].map(n => { const [u, a] = pair(n); return turnBox(n, u, extra(), a) })
+
+  const result = run(thread(turns))
+
+  assert.equal(result.detection.preview.messageCount, 9)
+  assert.deepEqual(roles(result), ["user", "unknown", "assistant", "user", "unknown", "assistant", "user", "unknown", "assistant"])
+  assert.equal(result.detection.eligible, false)
+  assert.ok(result.detection.failed.includes("G5"))
+
+})
+
+test("nested turns: an ambiguous turn leaves the list unsplit (not eligible)", () => {
+
+  // the third turn's roles sit in one item next to an unlabelled
+  // sibling: no clean split, so no turn is expanded
+  const ambiguous = turnBox(3, h("div", {}, h("p", {}, text("Unlabelled block before"))), h("div", {}, ...pair(3)))
+
+  const result = run(thread([turnBox(1, ...pair(1)), turnBox(2, ...pair(2)), ambiguous]))
+
+  assert.equal(result.detection.eligible, false)
+  assert.equal(result.conversation, null)
+  assert.ok(!result.detection.reasons.some(r => r.startsWith("nested turns")))
+
+})
+
+test("nested turns: a single grouped turn is not treated as a repeated turn list", () => {
+
+  const result = run(thread([turnBox(1, ...pair(1)), h("div", {}, h("p", {}, text("Footer note under the thread")))]))
+
+  assert.ok(!result.detection.reasons.some(r => r.startsWith("nested turns")))
+
+})
+
+test("nested turns: a column-reverse turn list keeps each pair in order", () => {
+
+  const result = run(thread([turnBox(2, ...pair(2)), turnBox(1, ...pair(1))], { display: "flex", flexDirection: "column-reverse" }))
+
+  assert.equal(result.detection.eligible, true, result.detection.failed.join(","))
+  assert.deepEqual(result.conversation.messages.map(m => m.content.includes("number 1")), [true, true, false, false])
+  assert.deepEqual(roles(result), ["user", "assistant", "user", "assistant"])
+
+})
+
+test("nested turns: slight structural differences between sibling turns still group", () => {
+
+  // an optional data-* attribute and an extra wrapper on one turn
+  const varied = h("div", { attrs: { "data-chat-turn": "", "data-turn-state": "" } },
+    h("div", { attrs: { "data-turn-key": "" } }, h("div", {}, h("div", {}, ...pair(2)))))
+
+  const result = run(thread([turnBox(1, ...pair(1)), varied, turnBox(3, ...pair(3))]))
+
+  assert.equal(result.detection.eligible, true, result.detection.failed.join(","))
+  assert.deepEqual(roles(result), ["user", "assistant", "user", "assistant", "user", "assistant"])
+  assert.ok(result.detection.reasons.includes("nested turns: 3"))
+
+})
+
+test("nested turns: decorative data-icon=\"bot\" inside a user message is still not evidence", () => {
+
+  const decorated = h("div", {},
+    h("h4", { attrs: { "data-conversation-role": "user" } }, text("You said:")),
+    h("span", { attrs: { "data-icon": "bot" } }, text("x")),
+    h("div", {}, h("p", {}, text("Question number 1 here?"))))
+
+  const result = run(thread([turnBox(1, decorated, pair(1)[1]), turnBox(2, ...pair(2)), turnBox(3, ...pair(3))]))
+
+  assert.equal(result.detection.eligible, true, result.detection.failed.join(","))
+  assert.deepEqual(roles(result), ["user", "assistant", "user", "assistant", "user", "assistant"])
+
+})
+
+test("nested turns: Claude-shaped pages (one role per turn) are not expanded", () => {
+
+  const result = run(claudeLike(FIVE()), { title: "Topic - Claude" })
+
+  assert.deepEqual(roles(result), ["assistant", "user", "assistant", "user", "assistant"])
+  assert.ok(!result.detection.reasons.some(r => r.startsWith("nested turns")))
+
+})
+
+/* ---------- nested turns: one-labelled split levels (live [0,1] shape) ---------- */
+
+// live-shaped turn: the reply's role label sits in an aria-hidden
+// sibling, so the split level shows [user: 1 role, content: 0 roles]
+const liveTurn = (n) => turnBox(n,
+  part("user", `Question number ${n} here?`),
+  h("div", { attrs: { "aria-hidden": "true" } }, h("h4", { attrs: { "data-conversation-role": "assistant" } }, text("Reply said:"))),
+  h("div", {}, h("p", {}, text(`Answer number ${n}, somewhat longer.`))))
+
+// truly ambiguous: both roles in one item beside a role-free item
+const mixedTurn = (n) => turnBox(n, h("div", {}, h("p", {}, text("Unlabelled block before"))), h("div", {}, ...pair(n)))
+
+const assertNoMergeNoDuplicates = (result) => {
+  const messages = result.conversation ? result.conversation.messages : []
+  for (const m of messages)
+    assert.ok(!(m.content.includes("Question number") && m.content.includes("Answer number")), "user and assistant content merged")
+  assert.equal(new Set(messages.map(m => m.content)).size, messages.length, "duplicate messages")
+}
+
+test("nested turns: a live-shaped [0,1] turn splits into its labelled message and an unknown one", () => {
+
+  const result = run(thread([turnBox(1, ...pair(1)), liveTurn(2), turnBox(3, ...pair(3))]))
+
+  assert.deepEqual(roles(result), ["user", "assistant", "user", "unknown", "user", "assistant"])
+  assert.ok(result.detection.reasons.includes("nested turns: 3"))
+  assert.equal(result.detection.eligible, true, result.detection.failed.join(","))
+  assert.ok(result.conversation.messages[3].content.includes("Answer number 2"))
+  assertNoMergeNoDuplicates(result)
+
+})
+
+test("nested turns: 3, 5, 10 and 20 turns with one live-shaped turn: nothing merged or duplicated", () => {
+
+  for (const n of [3, 5, 10, 20]) {
+    const turns = Array.from({ length: n }, (_, i) => i === 1 ? liveTurn(i) : turnBox(i, ...pair(i)))
+    const result = run(thread(turns))
+    assert.equal(result.detection.preview.messageCount, 2 * n, `${n} turns`)
+    assert.equal(roles(result).filter(r => r === "unknown").length, 1, `${n} turns`)
+    assert.ok(result.detection.reasons.includes(`nested turns: ${n}`), `${n} turns`)
+    assert.equal(result.detection.eligible, true, `${n} turns: ${result.detection.failed.join(",")}`)
+    assertNoMergeNoDuplicates(result)
+  }
+
+})
+
+test("nested turns: exactly 1, 2 and 3 clean splits out of 3 turns (all-or-nothing)", () => {
+
+  const cases = [
+    [[turnBox(1, ...pair(1)), mixedTurn(2), mixedTurn(3)], false],
+    [[turnBox(1, ...pair(1)), turnBox(2, ...pair(2)), mixedTurn(3)], false],
+    [[turnBox(1, ...pair(1)), turnBox(2, ...pair(2)), turnBox(3, ...pair(3))], true]
+  ]
+
+  cases.forEach(([turns, expanded], i) => {
+    const result = run(thread(turns))
+    assert.equal(result.detection.reasons.includes("nested turns: 3"), expanded, `${i + 1} clean`)
+    assert.equal(result.detection.eligible, expanded, `${i + 1} clean`)
+    if (expanded) assert.equal(result.detection.preview.messageCount, 6)
+    assertNoMergeNoDuplicates(result)
+  })
+
+})
+
+test("nested turns: column-reverse with a live-shaped turn keeps order and pairs", () => {
+
+  const result = run(thread([turnBox(3, ...pair(3)), liveTurn(2), turnBox(1, ...pair(1))], { display: "flex", flexDirection: "column-reverse" }))
+
+  assert.deepEqual(roles(result), ["user", "assistant", "user", "unknown", "user", "assistant"])
+  assert.deepEqual(result.conversation.messages.map(m => /number (\d)/.exec(m.content)[1]), ["1", "1", "2", "2", "3", "3"])
+  assertNoMergeNoDuplicates(result)
+
+})
+
+test("nested turns: an incomplete turn next to an ambiguous turn", () => {
+
+  // live-shaped neighbour: split, the incomplete turn kept as one message
+  const live = run(thread([turnBox(1, ...pair(1)), liveTurn(2), turnBox(3, part("user", "Question number 3 here?"))]))
+
+  assert.deepEqual(roles(live), ["user", "assistant", "user", "unknown", "user"])
+  assert.equal(live.detection.eligible, false)
+  assert.ok(live.detection.failed.includes("G5"))
+  assertNoMergeNoDuplicates(live)
+
+  // truly ambiguous neighbour: nothing is expanded, nothing eligible
+  const mixed = run(thread([turnBox(1, ...pair(1)), mixedTurn(2), turnBox(3, part("user", "Question number 3 here?"))]))
+
+  assert.ok(!mixed.detection.reasons.some(r => r.startsWith("nested turns")))
+  assert.equal(mixed.detection.eligible, false)
+  assertNoMergeNoDuplicates(mixed)
+
+})

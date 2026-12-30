@@ -330,6 +330,52 @@ globalThis.MindBridgeEngine = (() => {
 
   }
 
+  const visibleItems = (node, idx) =>
+    node.children.filter(c =>
+      c.tag !== "#text" && c.tag !== "#shadow-root" &&
+      !idx.info.get(c).hidden && !c.flags.visuallyHidden && idx.info.get(c).text > 0
+    )
+
+  // one turn container holding several role-bearing messages: descend
+  // single wrappers to the first level with 2+ visible items, which
+  // must each carry at most one T1 role, with 1+ of them carrying one
+  // (role-free items stay unknown). Anything else is ambiguous (null),
+  // so no item ever mixes two roles. All visible items are kept, so
+  // nothing with text is dropped; returned in visual order
+  const splitTurn = (turn, idx) => {
+    // a turn that is or holds its own transcript container (S1) is a
+    // separate conversation region, not a turn
+    let region = false
+    subtree(turn, n => {
+      if (n.tag === "main" || hasRole(n, new Set(["log", "feed", "main"]))) region = true
+    })
+    if (region) return null
+    let node = turn
+    for (let guard = 0; guard < 64; guard++) {
+      const items = visibleItems(node, idx)
+      if (items.length === 1) { node = items[0]; continue }
+      if (items.length === 0) return null
+      const sizes = items.map(i => t1Of(i).size)
+      if (sizes.some(s => s > 1) || !sizes.includes(1)) return null
+      return node.flags.columnReverse ? [...items].reverse() : items
+    }
+    return null
+  }
+
+  // nested turns (repeated containers, each a user + assistant pair):
+  // when 2+ list items hold conflicting T1 roles and every one of them
+  // splits cleanly, they are replaced by their messages; otherwise the
+  // segmentation is left as is (conflicts stay unknown, 6.1)
+  const expandTurns = (seg, idx) => {
+    if (seg.messages.length < 2) return seg
+    const grouped = seg.messages.filter(m => t1Of(m).size > 1)
+    if (grouped.length < 2) return seg
+    const splits = new Map(grouped.map(m => [m, splitTurn(m, idx)]))
+    if ([...splits.values()].some(s => s === null)) return seg
+    const turns = seg.list.flags.columnReverse ? [...seg.messages].reverse() : seg.messages
+    return { ...seg, messages: turns.flatMap(m => splits.get(m) || [m]), ordered: true, turns: seg.messages.length }
+  }
+
   /* =====================================
   Extraction (architecture 5.4)
   ====================================== */
@@ -586,7 +632,7 @@ globalThis.MindBridgeEngine = (() => {
 
     const entry = idx.info.get(node)
 
-    const seg = segment(node, idx)
+    const seg = expandTurns(segment(node, idx), idx)
 
     const roles = seg.messages.map(m => decideRole(m, idx))
 
@@ -709,7 +755,8 @@ globalThis.MindBridgeEngine = (() => {
     // column-reverse reorders only the flex container's own children,
     // so only the list element (the messages' parent) is evidence; a
     // reversed ancestor of a single wrapper doesn't change message order
-    if (best.seg.list.flags.columnReverse) extracted.reverse()
+    // (nested turns are already in visual order, per level)
+    if (best.seg.list.flags.columnReverse && !best.seg.ordered) extracted.reverse()
 
     const messages = extracted.map(m => {
       const out = { role: m.role, content: m.lines.join("\n") }
@@ -773,6 +820,7 @@ globalThis.MindBridgeEngine = (() => {
       `roles: ${tiers.map(t => t || "none").join(",")}`,
       `unknown=${unknownShare.toFixed(2)}`,
       ...(t4 ? [`T4=${t4.toFixed(2)}`] : []),
+      ...(best.seg.turns ? [`nested turns: ${best.seg.turns}`] : []),
       ...(anomaly ? ["segmentation anomaly"] : []),
       ...(droppedTurns ? [`role-bearing items outside the message span: ${droppedTurns}`] : []),
       ...(conversationId === null ? ["provisional: no ID-like path segment"] : [])

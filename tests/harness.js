@@ -36,6 +36,10 @@ const quiet = process.env.DEBUG ? console : { log() {}, warn() {}, error() {} }
 
 const timers = { setTimeout, clearTimeout }
 
+const EXTENSION_ID = "mindbridge-test"
+
+const extensionUrl = (path) => `chrome-extension://${EXTENSION_ID}/${path}`
+
 const createWorld = (initialStore = {}) => {
 
   const store = structuredClone(initialStore)
@@ -83,6 +87,8 @@ const createWorld = (initialStore = {}) => {
     chrome: {
       storage: { local },
       runtime: {
+        id: EXTENSION_ID,
+        getURL: extensionUrl,
         onInstalled: { addListener() {} },
         onMessage: { addListener(fn) { swOnMessage = fn } },
         getManifest: () => ({ content_scripts: [] })
@@ -98,8 +104,16 @@ const createWorld = (initialStore = {}) => {
   sw.importScripts = () => run("src/memory/storage.js", sw)
   run("src/background/service-worker.js", sw)
 
-  // sender: {} = popup; { tab, url } = content script
-  const toWorker = (message, sender = {}) =>
+  // what Chrome reports about each kind of sender
+  const POPUP = { id: EXTENSION_ID, url: extensionUrl("src/ui/popup.html"), origin: extensionUrl("").slice(0, -1) }
+
+  // loadedUrl: the page's URL when it was loaded. Chrome keeps
+  // reporting it as sender.url after an in-page switch.
+  const captureSender = (tabUrl, loadedUrl = tabUrl) => ({
+    id: EXTENSION_ID, frameId: 0, tab: { id: 1, url: tabUrl }, url: loadedUrl, origin: new URL(loadedUrl).origin
+  })
+
+  const toWorker = (message, sender = POPUP) =>
     new Promise(resolve => {
       const handled = swOnMessage(structuredClone(message), sender, resolve)
       if (!handled) resolve(undefined)
@@ -149,7 +163,11 @@ const createWorld = (initialStore = {}) => {
       done(text) { view.visible = null; view.log.push(`done:${text}`) }
     }
 
-    // what the worker sees as sender.url (null = the real URL)
+    const loadedUrl = location.href
+
+    let onMessage = null
+
+    // what the worker sees as the tab's URL (null = the real URL)
     let senderUrl = null
 
     // the fake site
@@ -231,10 +249,11 @@ const createWorld = (initialStore = {}) => {
           onChanged: { addListener(fn) { changeListeners.push(fn) } }
         },
         runtime: {
-          id: "mindbridge-test",
+          id: EXTENSION_ID,
+          getURL: extensionUrl,
           sendMessage: (message) =>
-            toWorker(message, { tab: { id: 1 }, url: senderUrl || location.href }),
-          onMessage: { addListener() {} }
+            toWorker(message, captureSender(senderUrl || location.href, loadedUrl)),
+          onMessage: { addListener(fn) { onMessage = fn } }
         }
       }
     }
@@ -284,6 +303,12 @@ const createWorld = (initialStore = {}) => {
 
       hold,
 
+      // a message sent to the tab; undefined = ignored
+      message: (message, sender = POPUP) =>
+        new Promise(resolve => {
+          if (!onMessage(structuredClone(message), sender, resolve)) resolve(undefined)
+        }),
+
       // page load finished
       load() { onLoad?.() },
 
@@ -322,6 +347,7 @@ const createWorld = (initialStore = {}) => {
   return {
     store,
     toWorker,
+    captureSender,
     popup,
     openTab,
     keys,

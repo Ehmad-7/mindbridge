@@ -69,14 +69,61 @@ chrome.runtime.onInstalled.addListener(() => {
 })
 
 /* =========================================
-Message handlers (single listener)
+Who sent this message?
 
-STORE_CHAT and RESTORE_CHAT come from
-content scripts. Everything else is
-popup-only: a web page can only reach a
-content script, so it can never delete,
-clear, import or inject.
+Every message is one of two kinds, decided
+by what Chrome reports about the sender,
+never by what the message says:
+- an extension page (the popup)
+- a capture script in the top frame of a
+  supported site
+Anything else is ignored.
 ========================================= */
+
+const PLATFORM_HOSTS = {
+  chatgpt: "chatgpt.com",
+  claude: "claude.ai"
+}
+
+const parseUrl = (url) => {
+  try { return new URL(url) } catch { return null }
+}
+
+const isExtensionPage = (sender) =>
+  sender.id === chrome.runtime.id &&
+  typeof sender.url === "string" &&
+  sender.url.startsWith(chrome.runtime.getURL("src/ui/"))
+
+// the platform whose site this capture script runs on, or null
+const platformOf = (sender) => {
+
+  if (sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0)
+    return null
+
+  const url = parseUrl(sender.url)
+
+  if (url?.protocol !== "https:") return null
+
+  return Object.keys(PLATFORM_HOSTS)
+    .find(platform => PLATFORM_HOSTS[platform] === url.host) || null
+
+}
+
+// The sender's tab really has this conversation open: right site,
+// and the ID is a whole path segment of its URL. sender.url keeps
+// the URL the page was LOADED with; after an in-page switch only
+// sender.tab.url is current.
+const isOpenIn = (sender, platform, conversationId) => {
+
+  const url = parseUrl(sender.tab?.url || sender.url)
+
+  return (
+    platformOf(sender) === platform &&
+    url?.host === PLATFORM_HOSTS[platform] &&
+    url.pathname.split("/").includes(conversationId)
+  )
+
+}
 
 const isValidChat = (chat) =>
 
@@ -88,47 +135,26 @@ const isValidChat = (chat) =>
 
 const storage = globalThis.MindBridgeStorage
 
-const PLATFORM_HOSTS = {
-  chatgpt: "chatgpt.com",
-  claude: "claude.ai"
-}
+/* =========================================
+Message handlers (single listener)
+========================================= */
 
-// The sender frame really has this conversation open: right site,
-// and the ID is a whole path segment of its URL
-const isOpenIn = (url, platform, conversationId) => {
+// from capture scripts, about the conversation open in their tab
+const captureHandlers = {
 
-  try {
+  MINDBRIDGE_STORE_CHAT: (message, sender) => {
 
-    const { hostname, pathname } = new URL(url)
+    const { chat } = message
 
-    const host = PLATFORM_HOSTS[platform]
-
-    return (
-      !!host &&
-      (hostname === host || hostname.endsWith(`.${host}`)) &&
-      pathname.split("/").includes(conversationId)
-    )
-
-  }
-
-  catch {
-
-    return false
-
-  }
-
-}
-
-const handlers = {
-
-  MINDBRIDGE_STORE_CHAT: (message) => {
-
-    if (!isValidChat(message.chat))
+    if (!isValidChat(chat))
       throw new Error("invalid chat")
+
+    if (!isOpenIn(sender, chat.platform, chat.conversationId))
+      throw new Error("conversation is not open in this tab")
 
     // generation current when the capture began (stale if a
     // Clear Memory / import happened since)
-    return storage.addChat(message.chat, message.generation)
+    return storage.addChat(chat, message.generation)
 
   },
 
@@ -139,12 +165,17 @@ const handlers = {
 
     const conversationId = String(message.conversationId)
 
-    if (!conversationId || !isOpenIn(sender.url, platform, conversationId))
+    if (!conversationId || !isOpenIn(sender, platform, conversationId))
       throw new Error("conversation is not open in this tab")
 
     return storage.restoreChat(platform, conversationId)
 
-  },
+  }
+
+}
+
+// from extension pages only
+const pageHandlers = {
 
   MINDBRIDGE_DELETE_CHAT: (message) =>
     storage.deleteChat(
@@ -177,21 +208,19 @@ const handlers = {
 
 }
 
-const CONTENT_SCRIPT_TYPES =
-  new Set(["MINDBRIDGE_STORE_CHAT", "MINDBRIDGE_RESTORE_CHAT"])
+const own = (handlers, type) =>
+  Object.hasOwn(handlers, type) ? handlers[type] : undefined
 
 chrome.runtime.onMessage.addListener(
 
   (message, sender, sendResponse) => {
 
     const handler =
-      handlers[message?.type]
+      isExtensionPage(sender) ? own(pageHandlers, message?.type)
+      : platformOf(sender) ? own(captureHandlers, message?.type)
+      : undefined
 
     if (!handler) return
-
-    // sender.tab is set for content scripts, unset for the popup
-    if (sender.tab && !CONTENT_SCRIPT_TYPES.has(message.type))
-      return
 
     Promise.resolve()
       .then(() => handler(message, sender))

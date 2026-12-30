@@ -217,8 +217,12 @@ inserted into the page.
 
     (message, sender, sendResponse) => {
 
-      if (message?.type !== "MINDBRIDGE_SYNC")
-        return
+      // only MindBridge's own pages may ask
+      if (
+        sender.id !== chrome.runtime.id ||
+        !sender.url?.startsWith(chrome.runtime.getURL("")) ||
+        message?.type !== "MINDBRIDGE_SYNC"
+      ) return
 
       const timer =
         setTimeout(() => done(), 8000)

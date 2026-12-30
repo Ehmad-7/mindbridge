@@ -9,8 +9,6 @@ const test = require("node:test")
 const assert = require("node:assert/strict")
 const { createWorld } = require("./harness")
 
-const TAB = { tab: { id: 1 }, url: "https://chatgpt.com/c/a" }
-
 const setup = (initial) => {
 
   const world = createWorld(initial)
@@ -22,7 +20,7 @@ const setup = (initial) => {
       type: "MINDBRIDGE_STORE_CHAT",
       chat: world.chatFor("chatgpt", id),
       generation: gen
-    }, { tab: { id: 1 }, url: `https://chatgpt.com/c/${id}` })
+    }, world.captureSender(`https://chatgpt.com/c/${id}`))
     assert.ok(response.ok, response.error)
     return response.result
   }
@@ -184,13 +182,13 @@ test("restore lifts only that tombstone, only from a tab that has it open", asyn
     t.world.toWorker({ type: "MINDBRIDGE_RESTORE_CHAT", platform, conversationId }, sender)
 
   // popup (no tab), wrong tab, wrong site, substring-only match: refused
-  assert.equal((await restore({ url: "chrome-extension://x/src/ui/popup.html" })).ok, false)
-  assert.equal((await restore({ tab: { id: 1 }, url: "https://chatgpt.com/c/b" })).ok, false)
-  assert.equal((await restore({ tab: { id: 1 }, url: "https://claude.ai/chat/a" })).ok, false)
-  assert.equal((await restore({ tab: { id: 1 }, url: "https://chatgpt.com/c/aa" })).ok, false)
+  assert.equal(await restore(undefined), undefined)
+  assert.equal((await restore(t.world.captureSender("https://chatgpt.com/c/b"))).ok, false)
+  assert.equal((await restore(t.world.captureSender("https://claude.ai/chat/a"))).ok, false)
+  assert.equal((await restore(t.world.captureSender("https://chatgpt.com/c/aa"))).ok, false)
   assert.deepEqual(t.world.tombstones(), ["chatgpt:a", "chatgpt:b"])
 
-  const ok = await restore(TAB)
+  const ok = await restore(t.world.captureSender("https://chatgpt.com/c/a"))
 
   assert.equal(ok.ok, true)
   assert.equal(ok.result.restored, true)
@@ -257,7 +255,7 @@ test("content scripts cannot clear, delete or import", async () => {
   await t.capture("a")
 
   for (const type of ["MINDBRIDGE_CLEAR", "MINDBRIDGE_DELETE_CHAT", "MINDBRIDGE_IMPORT"])
-    assert.equal(await t.world.toWorker({ type, platform: "chatgpt", conversationId: "a", chats: [] }, TAB), undefined)
+    assert.equal(await t.world.toWorker({ type, platform: "chatgpt", conversationId: "a", chats: [] }, t.world.captureSender("https://chatgpt.com/c/a")), undefined)
 
   assert.deepEqual(t.ids(), ["a"])
 

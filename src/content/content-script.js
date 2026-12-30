@@ -14,8 +14,11 @@ inserted into the page.
   // Live = this copy's extension context is still valid
   const isAlive = () => !!chrome.runtime?.id
 
-  if (window.__mindbridgeContentAlive?.())
-    return
+  // (typeof: a page element with this id would shadow the name)
+  if (
+    typeof window.__mindbridgeContentAlive === "function" &&
+    window.__mindbridgeContentAlive()
+  ) return
 
   window.__mindbridgeContentAlive = isAlive
 
@@ -57,13 +60,6 @@ inserted into the page.
 
     })
 
-  // Ask the page script to sync the open conversation now
-  const requestPageSync = () =>
-    window.postMessage(
-      { type: "MINDBRIDGE_SYNC_REQUEST" },
-      location.origin
-    )
-
   const consent =
     window.MindBridgeConsent.createController({
 
@@ -85,7 +81,7 @@ inserted into the page.
 
       },
 
-      sync: requestPageSync
+      sync: () => capture?.sync()
 
     })
 
@@ -126,9 +122,9 @@ inserted into the page.
 
       }
 
-      // Only the conversation open in this tab (also covers
-      // page hooks from older versions that survive a reload)
-      if (!location.pathname.includes(normalized.conversationId)) {
+      // Only the conversation open in this tab (the user may have
+      // navigated away while it was being read)
+      if (!location.pathname.split("/").includes(normalized.conversationId)) {
 
         console.log(
           "MindBridge: ignored a conversation that isn't open in this tab"
@@ -150,9 +146,7 @@ inserted into the page.
         await chrome.runtime.sendMessage({
           type: "MINDBRIDGE_STORE_CHAT",
           chat: normalized,
-          // generation current when the page began this capture
-          // (page hooks from older versions send no start time:
-          // arrival time is used instead)
+          // generation current when this read began
           generation: generations.at(startedAt)
         })
 
@@ -191,67 +185,32 @@ inserted into the page.
   }
 
   /* =========================================
-  Listen from page script
+  Capture: reads the open conversation from
+  the site (src/content/capture.js). Window
+  messages are not listened to: any page
+  script could send them.
   ========================================= */
 
-  let resolveSync = null
+  const adapter =
+    window.MindBridgeAdapters.getActive()
 
-  const onPageMessage =
-  async (event) => {
+  const capture =
+    adapter && window.MindBridgeCapture.create({
 
-    if (
-      event.source !== window
-    ) return
+      adapter,
 
-    // Extension was reloaded: this copy is orphaned.
-    // Step aside; the newly injected copy takes over.
-    if (!isAlive()) {
+      isAlive,
 
-      window.removeEventListener(
-        "message",
-        onPageMessage
-      )
+      begin: () => performance.now(),
 
-      return
+      save: handleIncomingChat
 
-    }
+    })
 
-    const { type, payload, startedAt } =
-      event.data || {}
-
-    if (type === "MINDBRIDGE_SAVE_CHAT") {
-
-      console.log(
-        "Received chat from page:",
-        payload?.title
-      )
-
-      await handleIncomingChat(payload, startedAt)
-
-    }
-
-    else if (type === "MINDBRIDGE_SYNC_RESULT") {
-
-      // Always store it: a sync may come from the popup or from
-      // Restore & Sync (no popup waiting)
-      const result =
-        payload
-          ? await handleIncomingChat(payload, startedAt)
-          : {}
-
-      resolveSync?.(result)
-
-    }
-
-  }
-
-  window.addEventListener(
-    "message",
-    onPageMessage
-  )
+  capture?.start()
 
   /* =========================================
-  Popup sync request -> page script
+  Popup sync request
   ========================================= */
 
   chrome.runtime.onMessage.addListener(
@@ -261,12 +220,12 @@ inserted into the page.
       if (message?.type !== "MINDBRIDGE_SYNC")
         return
 
+      const timer =
+        setTimeout(() => done(), 8000)
+
       const done = ({ chat, deleted } = {}) => {
 
         clearTimeout(timer)
-
-        if (resolveSync === done)
-          resolveSync = null
 
         sendResponse({
           synced: !!chat,
@@ -277,12 +236,7 @@ inserted into the page.
 
       }
 
-      const timer =
-        setTimeout(() => done(), 8000)
-
-      resolveSync = done
-
-      requestPageSync()
+      Promise.resolve(capture?.sync()).then(done)
 
       // keep sendResponse open for the async reply
       return true

@@ -7,14 +7,14 @@ Storage bumps a generation counter on every
 Clear Memory / import and drops captures
 tagged with an older one. A capture must be
 tagged with the generation current when it
-STARTED (when the page began its request),
+STARTED (when its request began),
 not when it reaches us, or a request in
 flight across a Clear would slip through.
 
 So we keep a small log of generation values
 on the document's monotonic clock
-(performance.now(), which the page script
-also uses for startedAt), and look up the
+(performance.now(), which capture.js also
+uses for startedAt), and look up the
 value at the capture's start time.
 
 Errors are always on the safe side: a
@@ -55,8 +55,8 @@ window.MindBridgeGeneration = {
 
       ready,
 
-      // generation current at startedAt (or now, when the page
-      // didn't say), or null when unknown
+      // generation current at startedAt (or now, when it is
+      // missing), or null when unknown
       at(startedAt) {
 
         const current = now()

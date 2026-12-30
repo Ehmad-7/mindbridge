@@ -4,9 +4,9 @@ Test harness (Node, no dependencies)
 Loads the REAL extension scripts into vm
 sandboxes with a mocked chrome API:
 - one service worker (+ storage.js)
-- tabs running schema.js, generation.js,
-  consent.js and content-script.js, with a
-  fake page script answering sync requests
+- tabs running every script of the
+  manifest's capture entry, against a fake
+  site API (fetch) with synthetic chats
 
 One shared chrome.storage.local fires
 onChanged to every tab, like Chrome does.
@@ -27,7 +27,7 @@ const run = (rel, sandbox) =>
   vm.runInContext(read(rel), sandbox, { filename: rel })
 
 // let promise chains, timers and storage events run
-const settle = async (rounds = 6) => {
+const settle = async (rounds = 12) => {
   for (let i = 0; i < rounds; i++)
     await new Promise(resolve => setTimeout(resolve, 0))
 }
@@ -128,7 +128,7 @@ const createWorld = (initialStore = {}) => {
 
     const clock = { perf: 1000 }
 
-    const location = { pathname, origin, href: origin + pathname }
+    const location = { pathname, origin, hostname: new URL(origin).hostname, href: origin + pathname }
 
     const windowListeners = []
 
@@ -149,51 +149,82 @@ const createWorld = (initialStore = {}) => {
       done(text) { view.visible = null; view.log.push(`done:${text}`) }
     }
 
-    // fake page script: answers sync requests with the open chat
     // what the worker sees as sender.url (null = the real URL)
     let senderUrl = null
 
+    // the fake site
     const page = {
-      syncRequests: 0,
-      autoReply: true,
-      // ids of conversations the "site" can load
-      text: {}
+      requests: [],         // every request MindBridge made
+      reads: 0,             // ... of a conversation
+      text: {},             // id -> text of its one message
+      respond: null,        // (path) -> body, to override a response
+      gate: null            // promise: responses wait for it
     }
 
+    // hold() keeps responses in flight; returns release()
+    const hold = () => {
+      let release
+      page.gate = new Promise(resolve => { release = resolve })
+      return () => { page.gate = null; release() }
+    }
+
+    const siteResponse = (path) => {
+      if (page.respond) return page.respond(path)
+      if (path === "/api/auth/session") return { accessToken: "synthetic-token" }
+      const id = path.split("?")[0].split("/").pop()
+      const content = page.text[id] ?? "hi"
+      return platform === "claude"
+        ? { uuid: id, name: `Chat ${id}`, current_leaf_message_uuid: "m1",
+            chat_messages: [{ uuid: "m1", sender: "human", content: [{ text: content }] }] }
+        : { conversation_id: id, title: `Chat ${id}`, current_node: "n1",
+            mapping: { n1: { parent: null, message: { author: { role: "user" }, content: { parts: [content] } } } } }
+    }
+
+    const siteFetch = async (url, init) => {
+      page.requests.push({ url, init })
+      const path = url.slice(origin.length)
+      if (path !== "/api/auth/session") page.reads++
+      const body = structuredClone(siteResponse(path))
+      if (page.gate) await page.gate
+      return { ok: true, status: 200, json: async () => body }
+    }
+
+    let onLoad = null
+
+    let onResources = null
+
     const tab = {
-      ...timers,
+      // short delays (debounces) run at once; long ones are timeouts
+      setTimeout: (fn, ms = 0) => setTimeout(fn, ms > 5000 ? ms : 0),
+      clearTimeout,
       console: quiet,
       crypto: globalThis.crypto,
       structuredClone,
       URL,
       location,
+      fetch: siteFetch,
+      document: {
+        readyState: "loading",
+        cookie: "lastActiveOrg=00000000-0000-4000-8000-000000000000",
+        documentElement: { textContent: "" }
+      },
+      PerformanceObserver: class {
+        constructor(fn) { onResources = fn }
+        observe() {}
+        disconnect() { onResources = null }
+      },
       performance: { now: () => clock.perf },
       navigation: {
         addEventListener(type, fn) {
           if (type === "currententrychange") navListeners.push(fn)
-        }
+        },
+        removeEventListener() {}
       },
       addEventListener(type, fn) {
         if (type === "message") windowListeners.push(fn)
+        if (type === "load") onLoad = fn
       },
       removeEventListener() {},
-      postMessage(data) {
-        // the page script hears the content script's requests
-        if (data?.type === "MINDBRIDGE_SYNC_REQUEST") {
-          page.syncRequests++
-          if (page.autoReply) {
-            const startedAt = clock.perf
-            const id = currentId()
-            setTimeout(() =>
-              deliver({
-                type: "MINDBRIDGE_SYNC_RESULT",
-                payload: id ? chatFor(platform, id, page.text[id]) : null,
-                startedAt
-              })
-            )
-          }
-        }
-      },
       chrome: {
         storage: {
           local,
@@ -215,18 +246,17 @@ const createWorld = (initialStore = {}) => {
     // inside the sandbox, `window` is the context's global proxy
     const self = vm.runInContext("globalThis", tab)
 
-    const deliver = (data) =>
-      windowListeners.forEach(fn => fn({ source: self, data }))
+    const [entry] =
+      JSON.parse(read("manifest.json")).content_scripts
 
-    const currentId = () =>
-      location.pathname.match(platform === "claude" ? /\/chat\/([^/]+)/ : /\/c\/([\w-]+)/)?.[1] || null
-
-    run("src/memory/schema.js", tab)
-    run("src/content/generation.js", tab)
-    run("src/content/consent.js", tab)
-    tab.MindBridgeConsent.createOverlay = () => view
-    if (shadow) tab.MindBridgeShadow = shadow
-    run("src/content/content-script.js", tab)
+    // the manifest's own list, in its order
+    for (const file of entry.js) {
+      if (file.endsWith("content-script.js")) {
+        tab.MindBridgeConsent.createOverlay = () => view
+        if (shadow) tab.MindBridgeShadow = shadow
+      }
+      run(file, tab)
+    }
 
     return {
 
@@ -252,14 +282,24 @@ const createWorld = (initialStore = {}) => {
 
       setSenderUrl(url) { senderUrl = url },
 
-      // the site's own fetch of a conversation, intercepted by the
-      // page script; startedAt = when the request began
-      fetched(conversationId, { startedAt = clock.perf, text } = {}) {
-        deliver({
-          type: "MINDBRIDGE_SAVE_CHAT",
-          payload: chatFor(platform, conversationId, text),
-          startedAt
-        })
+      hold,
+
+      // page load finished
+      load() { onLoad?.() },
+
+      // a window message, as any page script could send
+      pageMessage(data) {
+        windowListeners.forEach(fn => fn({ source: self, origin, data }))
+      },
+
+      // the site itself loaded a conversation: MindBridge sees a
+      // resource timing entry and reads the open chat
+      fetched(conversationId, { text } = {}) {
+        if (text !== undefined) page.text[conversationId] = text
+        const name = platform === "claude"
+          ? `${origin}/api/organizations/o/chat_conversations/${conversationId}?tree=True`
+          : `${origin}/backend-api/conversation/${conversationId}`
+        onResources?.({ getEntries: () => [{ name, initiatorType: "fetch" }] })
       },
 
       async clickRestore(trusted = true) {

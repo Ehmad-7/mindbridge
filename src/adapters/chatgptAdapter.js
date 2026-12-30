@@ -1,4 +1,6 @@
-const ChatGPTAdapter = {
+// var: this file may be injected again into the same isolated world
+// after an extension reload, where a const would fail to redeclare
+var ChatGPTAdapter = {
 
   /* =====================================
   Detect ChatGPT
@@ -27,23 +29,36 @@ const ChatGPTAdapter = {
   },
 
   /* =====================================
+  Every path MindBridge may request here:
+  the session (its access token is needed to
+  read a conversation) and one conversation
+  ====================================== */
+
+  allowedRequests: [
+    /^\/api\/auth\/session$/,
+    /^\/backend-api\/conversation\/[\w-]+$/
+  ],
+
+  /* =====================================
   Request for the conversation open in
   this tab. ChatGPT doesn't reliably fetch
   it client-side (e.g. on a direct load),
-  so we ask for it. The access token stays
-  in the page; it is never stored or sent
-  to the extension.
+  so we ask for it. The access token is used
+  for this one read and never stored, logged
+  or sent to the service worker.
+
+  get: capture.js's restricted GET
   ====================================== */
 
   currentConversationId() {
 
     return location.pathname.match(
-      /\/c\/([\w-]+)/
+      /\/c\/([\w-]+)(?:\/|$)/
     )?.[1] || null
 
   },
 
-  async currentRequest() {
+  async currentRequest(get) {
 
     const conversationId =
       this.currentConversationId()
@@ -51,21 +66,14 @@ const ChatGPTAdapter = {
     if (!conversationId)
       return null
 
-    const sessionResponse =
-      await fetch("/api/auth/session")
-
-    if (!sessionResponse.ok)
-      throw new Error(
-        `session request failed (HTTP ${sessionResponse.status})`
-      )
+    const session =
+      await get("/api/auth/session")
 
     const accessToken =
-      (await sessionResponse.json())?.accessToken
+      (await session.json())?.accessToken
 
-    if (!accessToken)
-      throw new Error(
-        "no session token (signed out?)"
-      )
+    if (typeof accessToken !== "string" || !accessToken)
+      throw new Error("no session token")
 
     const headers = {
       Authorization:
@@ -83,10 +91,10 @@ const ChatGPTAdapter = {
 
     return {
 
-      url:
+      path:
         `/backend-api/conversation/${conversationId}`,
 
-      init: { headers }
+      headers
 
     }
 

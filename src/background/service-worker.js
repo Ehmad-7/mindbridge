@@ -9,38 +9,30 @@ Inject capture into already-open tabs.
 Chrome only runs manifest content scripts on
 page load, so tabs open before install /
 update / reload have no (live) capture. We
-inject the manifest's own script lists,
-skipping any world where MindBridge is
-already running (e.g. the page-world hook
-survives an extension reload).
+inject the manifest's own script lists into
+the isolated world, unless MindBridge is
+already running there. Nothing runs in the
+page's own (MAIN) world.
 ========================================= */
 
-const isRunning = (world) =>
-
-  world === "MAIN"
-    ? !!window.MindBridgeAdapters
-    : !!window.__mindbridgeContentAlive?.()
+const isRunning = () =>
+  typeof window.__mindbridgeContentAlive === "function" &&
+  !!window.__mindbridgeContentAlive()
 
 const injectIntoTab = async (tabId) => {
 
   for (const script of chrome.runtime.getManifest().content_scripts) {
 
-    const world =
-      script.world === "MAIN" ? "MAIN" : "ISOLATED"
-
     const [check] =
       await chrome.scripting.executeScript({
         target: { tabId },
-        world,
-        func: isRunning,
-        args: [world]
+        func: isRunning
       })
 
     if (check?.result) continue
 
     await chrome.scripting.executeScript({
       target: { tabId },
-      world,
       files: script.js
     })
 

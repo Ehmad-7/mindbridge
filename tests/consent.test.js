@@ -62,6 +62,7 @@ test("a fetch for a conversation that isn't open is ignored", async () => {
   await settle()
 
   assert.deepEqual(world.keys(), [])
+  assert.equal(tab.page.reads, 0)
 
 })
 
@@ -88,8 +89,6 @@ test("repeated fetches and syncs do not duplicate the prompt", async () => {
   for (let i = 0; i < 5; i++) tab.fetched("a")
   await settle()
 
-  // popup sync on the same conversation
-  tab.page.syncRequests = 0
   tab.fetched("a")
   await settle()
 
@@ -145,13 +144,15 @@ test("Restore & Sync needs a trusted click; untrusted clicks do nothing", async 
   tab.fetched("a")
   await settle()
 
+  const { reads } = tab.page
+
   await tab.clickRestore(false)
   await tab.clickKeep(false)
   await settle()
 
   assert.deepEqual(world.tombstones(), ["chatgpt:a"])
   assert.notEqual(tab.view.visible, null)
-  assert.equal(tab.page.syncRequests, 0)
+  assert.equal(tab.page.reads, reads)
 
 })
 
@@ -166,11 +167,13 @@ test("Restore & Sync lifts the tombstone and syncs the open chat", async () => {
 
   assert.deepEqual(world.tombstones(), ["chatgpt:a"])
 
+  const { reads } = tab.page
+
   await tab.clickRestore()
   await settle()
 
   assert.deepEqual(world.tombstones(), [])
-  assert.equal(tab.page.syncRequests, 1)
+  assert.equal(tab.page.reads, reads + 1)
   assert.deepEqual(world.keys(), ["chatgpt:a"])
   assert.equal(world.store.mindbridge_chats[0].messages[0].content, "synced after restore")
   assert.ok(tab.view.log.some(entry => entry.startsWith("done:")))
@@ -201,8 +204,9 @@ test("navigating away while the prompt is open withdraws it; old chat can't be r
   await stale.onRestore(true)
   await settle()
 
+  // the chat navigated to is captured; the deleted one isn't
   assert.deepEqual(world.tombstones(), ["chatgpt:a"])
-  assert.equal(tab.page.syncRequests, 0)
+  assert.deepEqual(world.keys(), ["chatgpt:b"])
 
 })
 
@@ -215,6 +219,8 @@ test("navigation without an event (no Navigation API) still can't restore the ol
 
   const stale = tab.view.visible
 
+  const { reads } = tab.page
+
   // path changes but no currententrychange fires
   tab.setPathSilently("/c/b")
 
@@ -223,7 +229,7 @@ test("navigation without an event (no Navigation API) still can't restore the ol
 
   assert.deepEqual(world.tombstones(), ["chatgpt:a"])
   assert.equal(tab.view.visible, null)
-  assert.equal(tab.page.syncRequests, 0)
+  assert.equal(tab.page.reads, reads)
 
 })
 
@@ -264,6 +270,8 @@ test("a restore the worker refuses keeps the tombstone and shows an error", asyn
   tab.fetched("a")
   await settle()
 
+  const { reads } = tab.page
+
   // the worker sees a different conversation open in the tab
   tab.setSenderUrl("https://chatgpt.com/c/b")
 
@@ -271,7 +279,7 @@ test("a restore the worker refuses keeps the tombstone and shows an error", asyn
   await settle()
 
   assert.deepEqual(world.tombstones(), ["chatgpt:a"])
-  assert.equal(tab.page.syncRequests, 0)
+  assert.equal(tab.page.reads, reads)
   assert.ok(tab.view.log.includes("error:Couldn't restore. Try again."))
   assert.notEqual(tab.view.visible, null, "prompt stays so the user can retry")
 
@@ -312,7 +320,9 @@ test("a site fetch in flight across Clear does not repopulate memory", async () 
 
   // request starts...
   tab.tick(5)
-  const startedAt = tab.clock.perf
+  const release = tab.hold()
+  tab.fetched("a", { text: "late" })
+  await settle()
 
   // ...user clears while it is in flight...
   tab.tick(5)
@@ -321,9 +331,10 @@ test("a site fetch in flight across Clear does not repopulate memory", async () 
   tab.tick(5)
 
   // ...and the response lands afterwards
-  tab.fetched("a", { startedAt, text: "late" })
+  release()
   await settle()
 
+  assert.equal(tab.page.reads, 2)
   assert.deepEqual(world.keys(), [])
 
   // the next capture (started after Clear) is saved
@@ -342,15 +353,17 @@ test("a capture from a tab that hasn't heard of the Clear yet is dropped (safe s
   await settle()
 
   tab.tick(5)
-  const startedAt = tab.clock.perf
-
-  // Clear completes in the worker; deliver the capture before the
-  // tab's onChanged fires
-  const clearing = world.popup({ type: "MINDBRIDGE_CLEAR" })
-  await clearing
-  tab.fetched("a", { startedAt })
+  const release = tab.hold()
+  tab.fetched("a")
   await settle()
 
+  // Clear completes in the worker; the response lands before the
+  // tab can hear of it
+  await world.popup({ type: "MINDBRIDGE_CLEAR" })
+  release()
+  await settle()
+
+  assert.equal(tab.page.reads, 1)
   assert.deepEqual(world.keys(), [])
 
 })

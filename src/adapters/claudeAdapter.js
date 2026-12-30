@@ -1,4 +1,6 @@
-const ClaudeAdapter = {
+// var: this file may be injected again into the same isolated world
+// after an extension reload, where a const would fail to redeclare
+var ClaudeAdapter = {
 
   /* =====================================
   Detect Claude
@@ -28,15 +30,23 @@ const ClaudeAdapter = {
   },
 
   /* =====================================
+  Every path MindBridge may request here:
+  one conversation, read only
+  ====================================== */
+
+  allowedRequests: [
+    /^\/api\/organizations\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/chat_conversations\/[\w-]+\?tree=True&rendering_mode=messages&render_all_tools=true$/i
+  ],
+
+  /* =====================================
   Request for the conversation open in
-  this tab (fetched and parsed by the
-  generic page script)
+  this tab (fetched by capture.js)
   ====================================== */
 
   currentConversationId() {
 
     return location.pathname.match(
-      /\/chat\/([^/?#]+)/
+      /\/chat\/([\w-]+)(?:\/|$)/
     )?.[1] || null
 
   },
@@ -49,22 +59,23 @@ const ClaudeAdapter = {
     if (!conversationId)
       return null
 
+    // The cookie and the page are untrusted: only a UUID is accepted
     const organizationId =
 
       document.cookie.match(
-        /(?:^|;\s*)lastActiveOrg=([^;]+)/
+        /(?:^|;\s*)lastActiveOrg=([0-9a-f-]{36})(?:;|$)/i
       )?.[1]
 
       ||
 
-      document.documentElement.innerHTML.match(
-        /"organization_uuid":"(.*?)"/
+      document.documentElement.textContent.match(
+        /"organization_uuid":"([0-9a-f-]{36})"/i
       )?.[1]
 
     if (!organizationId) {
 
       console.log(
-        "Claude organization ID not found"
+        "MindBridge: Claude organization not found"
       )
 
       return null
@@ -73,7 +84,7 @@ const ClaudeAdapter = {
 
     return {
 
-      url:
+      path:
         `/api/organizations/${organizationId}/chat_conversations/${conversationId}?tree=True&rendering_mode=messages&render_all_tools=true`
 
     }

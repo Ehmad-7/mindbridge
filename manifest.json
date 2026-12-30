@@ -32,20 +32,10 @@
         "src/adapters/registry.js",
         "src/adapters/chatgptAdapter.js",
         "src/adapters/claudeAdapter.js",
-        "src/content/page-script.js"
-      ],
-      "run_at": "document_start",
-      "world": "MAIN"
-    },
-    {
-      "matches": [
-        "https://chatgpt.com/*",
-        "https://claude.ai/*"
-      ],
-      "js": [
         "src/memory/schema.js",
         "src/content/generation.js",
         "src/content/consent.js",
+        "src/content/capture.js",
         "src/content/content-script.js"
       ],
       "run_at": "document_start"

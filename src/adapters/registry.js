@@ -12,11 +12,6 @@ window.MindBridgeAdapters = {
       adapter
     )
 
-    console.log(
-      "Adapter registered:",
-      adapter.name
-    )
-
   },
 
   /* =====================================

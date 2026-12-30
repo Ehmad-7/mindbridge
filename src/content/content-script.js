@@ -156,11 +156,10 @@ inserted into the page.
 
     }
 
-    catch (error) {
+    catch {
 
       console.log(
-        "Storage error:",
-        error?.message
+        "MindBridge: could not save the open conversation"
       )
 
       return {}

@@ -221,13 +221,10 @@ const loadChats = async () => {
 
     }
 
-    catch (error) {
+    catch {
 
       // render anyway; deleting such a chat reports failure
-      console.log(
-        "Migration error:",
-        error
-      )
+      console.log("MindBridge: migration failed")
 
     }
 
@@ -303,10 +300,7 @@ const deleteChat = async (chat, card) => {
 
   catch (error) {
 
-    console.log(
-      "Delete error:",
-      error
-    )
+    console.log("MindBridge: delete failed")
 
     showStatus(
       "Delete failed"
@@ -682,10 +676,7 @@ document
 
           catch (error) {
 
-            console.log(
-              "Import error:",
-              error
-            )
+            console.log("MindBridge: import failed")
 
             showStatus(
               error instanceof ImportError
@@ -731,10 +722,7 @@ document
 
       catch (error) {
 
-        console.log(
-          "Clear error:",
-          error
-        )
+        console.log("MindBridge: clear failed")
 
         showStatus(
           "Clear failed"

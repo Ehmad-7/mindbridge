@@ -12,6 +12,7 @@ const test = require("node:test")
 const assert = require("node:assert/strict")
 const vm = require("node:vm")
 const { createWorld, settle, read } = require("./harness")
+const { LIVE_FILES, code } = require("./live-files")
 
 const ORG = "00000000-0000-4000-8000-000000000000"
 
@@ -184,20 +185,10 @@ test("the access token never reaches the worker or storage", async () => {
 
 test("live files make network requests in one place only", () => {
 
-  const manifest = JSON.parse(read("manifest.json"))
-
-  const files = [
-    manifest.background.service_worker,
-    "src/memory/storage.js",
-    "src/ui/popup.js",
-    ...manifest.content_scripts.flatMap(s => s.js)
-  ]
-
-  for (const file of files) {
-    const code = read(file).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")
-    const count = (code.match(/\bfetch\s*\(/g) || []).length
+  for (const file of LIVE_FILES) {
+    const count = (code(file).match(/\bfetch\s*\(/g) || []).length
     assert.equal(count, file === "src/content/capture.js" ? 1 : 0, file)
-    assert.doesNotMatch(code, /XMLHttpRequest|WebSocket|EventSource|sendBeacon|\beval\s*\(|new Function|\bimport\s*\(/, file)
+    assert.doesNotMatch(code(file), /XMLHttpRequest|WebSocket|EventSource|sendBeacon|\beval\s*\(|new Function|\bimport\s*\(/, file)
   }
 
 })

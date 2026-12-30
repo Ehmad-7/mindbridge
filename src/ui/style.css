@@ -202,3 +202,59 @@ Messages
   background: #7f1d1d;
 
 }
+
+.chat-export {
+
+  width: auto;
+
+  padding: 4px 10px;
+
+  margin-top: 8px;
+
+  margin-right: 8px;
+
+  font-size: 12px;
+
+}
+
+.secondary {
+
+  background: transparent;
+
+  border: 1px solid #334155;
+
+  color: #cbd5e1;
+
+}
+
+/* =========================================
+Question before an export
+========================================= */
+
+#notice:not(:empty) {
+
+  margin-top: 15px;
+
+  padding: 12px;
+
+  border: 1px solid #f59e0b;
+
+  border-radius: 12px;
+
+}
+
+.notice-text {
+
+  margin: 0;
+
+  font-size: 14px;
+
+  line-height: 1.5;
+
+}
+
+.notice-main {
+
+  background: #1d4ed8;
+
+}

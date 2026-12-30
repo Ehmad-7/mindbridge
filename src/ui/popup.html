@@ -32,16 +32,17 @@
       Show Memory
     </button>
 
-    <button id="exportMemory">
-      Export Memory
-    </button>
-
     <button id="importMemory">
       Import Memory
     </button>
 
     <button id="clearMemory">
       Clear Memory
+    </button>
+
+    <!-- every chat in one file: a backup, not the way to export a chat -->
+    <button id="backupAll" class="secondary">
+      Backup all chats (one file)
     </button>
 
     <!-- =====================================
@@ -62,6 +63,12 @@
     <div id="status"></div>
 
     <!-- =====================================
+    Question before an export
+    ====================================== -->
+
+    <div id="notice"></div>
+
+    <!-- =====================================
     OUTPUT
     ====================================== -->
 
@@ -74,6 +81,10 @@
 <script src="../memory/storage.js"></script>
 
 <script src="../memory/schema.js"></script>
+
+<script src="../memory/secrets.js"></script>
+
+<script src="../memory/exportFile.js"></script>
 
 <script src="popup.js"></script>
 

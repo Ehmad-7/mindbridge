@@ -130,7 +130,7 @@ test("an export can be imported again unchanged", async () => {
   ]
 
   const from = await openPopup(createWorld({ mindbridge_chats: chats }))
-  await from.press("exportMemory")
+  await from.press("backupAll")
 
   const world = createWorld()
   const to = await openPopup(world)
@@ -150,8 +150,8 @@ test("a damaged saved record doesn't break the popup or later captures", async (
   assert.equal(popup.cards().length, 1)
   assert.match(popup.output.textContent, /2 damaged saved records/)
 
-  await popup.press("exportMemory")
-  assert.match(popup.status(), /1 chats exported · 2 damaged not exported/)
+  await popup.press("backupAll")
+  assert.match(popup.status(), /1 chats backed up · 2 damaged not exported/)
 
   const saved = await world.toWorker({ type: "MINDBRIDGE_STORE_CHAT", chat: chat({ conversationId: "new" }), generation: 0 }, world.captureSender("https://chatgpt.com/c/new"))
   assert.equal(saved.ok, true)

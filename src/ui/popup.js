@@ -188,6 +188,31 @@ const renderChats = (
       }
     )
 
+    const exportButton =
+      document.createElement(
+        "button"
+      )
+
+    exportButton.className =
+      "chat-export"
+
+    exportButton.textContent =
+      "Export"
+
+    exportButton.addEventListener(
+      "click",
+      (event) => {
+
+        // don't open the conversation
+        event.stopPropagation()
+
+        return exportOne(chat.platform, chat.conversationId)
+
+      }
+    )
+
+    card.appendChild(exportButton)
+
     card.appendChild(deleteButton)
 
     output.appendChild(card)
@@ -473,12 +498,125 @@ document
   )
 
 /* =========================================
-Export Memory
+Export: one chat, or a backup of all
 ========================================= */
+
+const notice =
+  document.getElementById(
+    "notice"
+  )
+
+const download = (fileName, text) => {
+
+  const url =
+    URL.createObjectURL(
+      new Blob([text], { type: "application/json" })
+    )
+
+  const a =
+    document.createElement("a")
+
+  a.href = url
+
+  a.download = fileName
+
+  a.click()
+
+  // after the browser has started the download
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+
+}
+
+const button = (label, className, onClick) => {
+
+  const element =
+    textElement("button", className, label)
+
+  element.addEventListener("click", onClick)
+
+  return element
+
+}
+
+// Likely secrets are never exported without asking
+const exportChats = (kind, chats, damaged = 0) => {
+
+  notice.replaceChildren()
+
+  const { chats: redacted, counts } =
+    window.MindBridgeSecrets.redactChats(chats)
+
+  // named after the redacted title, whatever is exported
+  const fileName =
+    kind === "chat"
+      ? window.MindBridgeExport.chatFileName(redacted[0])
+      : window.MindBridgeExport.backupFileName(chats.length)
+
+  const save = (list, isRedacted) => {
+
+    notice.replaceChildren()
+
+    download(
+      fileName,
+      window.MindBridgeExport.build(kind, list, isRedacted)
+    )
+
+    showStatus([
+      kind === "chat" ? "Chat exported" : `${chats.length} chats backed up`,
+      isRedacted && "likely secrets hidden",
+      damaged && `${damaged} damaged not exported`
+    ].filter(Boolean).join(" · "))
+
+  }
+
+  if (!counts.size) return save(chats, false)
+
+  notice.append(
+
+    textElement("p", "notice-text",
+      `This ${kind === "chat" ? "chat" : "backup"} may contain secrets: ${window.MindBridgeSecrets.describe(counts)}. This check can miss some.`),
+
+    button("Export with secrets hidden", "notice-main", () => save(redacted, true)),
+
+    button("Export everything as it is", "secondary", () => save(chats, false)),
+
+    button("Cancel", "secondary", () => {
+
+      notice.replaceChildren()
+
+      showStatus("Export cancelled")
+
+    })
+
+  )
+
+  showStatus("Nothing exported yet: choose below")
+
+}
+
+const exportOne = async (platform, conversationId) => {
+
+  // read again: the chat may have changed since the list was drawn
+  const chat =
+    (await readChats()).chats.find(c =>
+      c.platform === platform && c.conversationId === conversationId
+    )
+
+  if (!chat) {
+
+    showStatus("Export failed: this chat is no longer saved")
+
+    return
+
+  }
+
+  exportChats("chat", [chat])
+
+}
 
 document
   .getElementById(
-    "exportMemory"
+    "backupAll"
   )
   .addEventListener(
     "click",
@@ -487,71 +625,15 @@ document
       const { chats, damaged } =
         await readChats()
 
-      const exportData = {
+      if (!chats.length) {
 
-        exportedAt:
-          new Date()
-            .toISOString(),
+        showStatus("No chats to back up")
 
-        app:
-          "MindBridge",
-
-        version:
-          "0.1",
-
-        totalChats:
-          chats.length,
-
-        chats
+        return
 
       }
 
-      const blob =
-
-        new Blob(
-
-          [
-            JSON.stringify(
-              exportData,
-              null,
-              2
-            )
-          ],
-
-          {
-            type:
-              "application/json"
-          }
-
-        )
-
-      const url =
-
-        URL.createObjectURL(
-          blob
-        )
-
-      const a =
-        document.createElement(
-          "a"
-        )
-
-      a.href = url
-
-      a.download =
-        "mindbridge-export.json"
-
-      a.click()
-
-      URL.revokeObjectURL(
-        url
-      )
-
-      showStatus(
-        damaged
-          ? `${chats.length} chats exported · ${damaged} damaged not exported`
-          : `${chats.length} chats exported`
-      )
+      exportChats("backup", chats, damaged)
 
     }
   )

@@ -47,16 +47,19 @@ const openPopup = async (world) => {
 
   const byId = {}
 
-  const exported = []
+  const exported = []     // text of each file
+
+  const fileNames = []
 
   const sandbox = {
     console: { log() {} },
     crypto: globalThis.crypto,
     structuredClone,
-    setTimeout,
+    // (long timers only release downloads)
+    setTimeout: (fn, ms = 0) => ms > 5000 ? 0 : setTimeout(fn, ms),
     Blob: class { constructor([text]) { this.text = text } },
     URL: Object.assign(class extends URL {}, {
-      createObjectURL: (blob) => { exported.push(blob.text); return "blob:x" },
+      createObjectURL: (blob) => { exported.push(blob.text); return `blob:${exported.length - 1}` },
       revokeObjectURL() {}
     }),
     FileReader: class {
@@ -64,7 +67,11 @@ const openPopup = async (world) => {
     },
     document: {
       getElementById: (id) => (byId[id] ||= new Element("div")),
-      createElement: (tag) => new Element(tag)
+      createElement: (tag) => {
+        const element = new Element(tag)
+        if (tag === "a") element.click = () => { fileNames.push(element.download) }
+        return element
+      }
     },
     chrome: {
       storage: { local: { get: async (keys) => Object.fromEntries(
@@ -87,6 +94,11 @@ const openPopup = async (world) => {
 
   return {
     output: byId.output,
+    notice: byId.notice,
+    async choose(label) {
+      await byId.notice.children.find(c => c.textContent === label).click()
+      await settle()
+    },
     status: () => byId.status.textContent,
     cards: () => byId.output.all("chat-card"),
     async press(id) { await byId[id].click(); await settle() },
@@ -94,7 +106,8 @@ const openPopup = async (world) => {
       await byId.importFile.listeners.change({ target: { files: [{ text }] } })
       await settle()
     },
-    exported
+    exported,
+    fileNames
   }
 
 }

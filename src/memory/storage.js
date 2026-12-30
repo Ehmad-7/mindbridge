@@ -14,11 +14,12 @@ remembered as tombstones ("platform:
 conversationId" -> deletedAt) and are never
 auto-captured again. Only an explicit
 user action lifts one: Restore & Sync on
-the page, an import, or Clear Memory
+the page, an import where the user confirmed
+that chat, or Clear Memory
 (which wipes every tombstone).
 
-generation counts Clear Memory / import
-operations. Each capture carries the
+generation counts Clear Memory / replacing
+imports. Each capture carries the
 generation that was current when it
 STARTED; a capture from an older
 generation is stale and dropped, so an
@@ -32,7 +33,7 @@ globalThis.MindBridgeStorage = {
 
   DELETED_KEY: "mindbridge_deleted",
 
-  // bumped by every Clear Memory / import (see header)
+  // bumped by every Clear Memory / replacing import (see header)
   GENERATION_KEY: "mindbridge_generation",
 
   _queue: Promise.resolve(),
@@ -187,7 +188,7 @@ globalThis.MindBridgeStorage = {
 
       const key = this.keyOf(chat)
 
-      // Capture began before the last Clear Memory / import (or
+      // Capture began before the last Clear Memory / replace (or
       // its start generation is unknown): drop it
       if (generation !== state.generation) {
 
@@ -306,35 +307,169 @@ globalThis.MindBridgeStorage = {
   },
 
   /* =====================================
-  Explicit import: replaces stored chats
-  (existing behavior). Imported chats are
-  restored (tombstones lifted). Chats it
-  displaces are treated like Clear Memory:
-  removed, not blocked from future capture,
-  and in-flight captures are dropped.
-  Unrelated tombstones are untouched.
+  What an import would do with each chat of
+  a file. Pure: used for the preview, and
+  again inside the write itself.
+
+  new      not saved yet
+  same     already saved, identical
+  update   the file's copy is newer and no
+           shorter: it replaces the saved one
+  keep     the saved copy stays (it is newer
+           or longer)
+  deleted  the user deleted this chat
   ====================================== */
 
-  importChats(chats) {
+  _plan(state, chats) {
+
+    const saved = new Map(
+      state.chats.map(chat => [this.keyOf(chat), chat])
+    )
+
+    // one entry per conversation; the last copy in the file wins
+    const incoming = new Map(
+      chats.map(chat => [this.keyOf(chat), chat])
+    )
+
+    return [...incoming].map(([key, chat]) => {
+
+      const current = saved.get(key)
+
+      const status =
+        Object.hasOwn(state.deleted, key) ? "deleted"
+        : !current ? "new"
+        : this._sameChat(current, chat) ? "same"
+        : chat.timestamp > current.timestamp &&
+          chat.messages.length >= (current.messages?.length || 0) ? "update"
+        : "keep"
+
+      return { key, chat, status }
+
+    })
+
+  },
+
+  _sameChat(a, b) {
+
+    return (
+      a.title === b.title &&
+      a.messages?.length === b.messages.length &&
+      a.messages.every((message, i) =>
+        message?.role === b.messages[i].role &&
+        message?.content === b.messages[i].content
+      )
+    )
+
+  },
+
+  // read-only (import page)
+  async previewImport(chats) {
+
+    const state = await this._readState()
+
+    return {
+      savedCount: state.chats.length,
+      entries: this._plan(state, chats)
+    }
+
+  },
+
+  /* =====================================
+  Import
+
+  merge (default): adds and updates; never
+  removes a chat or shortens one.
+  replace: memory becomes the file's chats.
+  Displaced chats are treated like Clear
+  Memory: removed, not blocked from future
+  capture, in-flight captures dropped.
+
+  In both, a chat the user deleted is left
+  out, and stays deleted, unless its key is
+  in restore: the user confirmed that chat.
+  ====================================== */
+
+  importChats(chats, { mode = "merge", restore = [] } = {}) {
 
     return this._write(state => {
 
-      // de-duplicate by identity; last copy wins
-      const imported = new Map()
+      const confirmed = new Set(restore)
 
-      chats.forEach(chat =>
-        imported.set(this.keyOf(chat), chat)
-      )
+      const count = { added: 0, updated: 0, same: 0, kept: 0, restored: 0, stillDeleted: 0 }
 
-      state.generation++
+      const plan = this._plan(state, chats)
 
-      imported.forEach((chat, key) => {
-        delete state.deleted[key]
+      const wanted = plan.filter(({ key, status }) => {
+
+        if (status !== "deleted") return true
+
+        if (confirmed.has(key)) return true
+
+        count.stillDeleted++
+
+        return false
+
       })
 
-      state.chats = [...imported.values()]
+      wanted.forEach(({ key, status }) => {
 
-      return { imported: state.chats.length }
+        if (status !== "deleted") return
+
+        delete state.deleted[key]
+
+        count.restored++
+
+      })
+
+      if (mode === "replace") {
+
+        // never replace memory with nothing
+        if (!wanted.length)
+          throw new Error("nothing to import")
+
+        const removed = state.chats.length
+
+        state.generation++
+
+        state.chats = wanted.map(({ chat }) => chat)
+
+        return { ...count, removed, total: state.chats.length }
+
+      }
+
+      const position = new Map(
+        state.chats.map((chat, index) => [this.keyOf(chat), index])
+      )
+
+      wanted.forEach(({ key, chat, status }) => {
+
+        if (status === "same") count.same++
+
+        else if (status === "keep") count.kept++
+
+        else if (status === "update") {
+
+          state.chats[position.get(key)] = chat
+
+          count.updated++
+
+        }
+
+        else {
+
+          state.chats.push(chat)
+
+          if (status === "new") count.added++
+
+        }
+
+      })
+
+      return {
+        ...count,
+        total: state.chats.length,
+        changed: count.added + count.updated + count.restored > 0
+      }
 
     })
 

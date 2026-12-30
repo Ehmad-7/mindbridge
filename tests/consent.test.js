@@ -396,14 +396,14 @@ test("other tabs: Clear in one place lets a deleted chat capture in another tab"
 
 /* ========== Import ========== */
 
-test("import of a deleted chat withdraws its prompt and capture resumes", async () => {
+test("a confirmed import of a deleted chat withdraws its prompt and capture resumes", async () => {
 
   const { world, tab } = await deletedA()
 
   tab.fetched("a")
   await settle()
 
-  await world.popup({ type: "MINDBRIDGE_IMPORT", chats: [world.chatFor("chatgpt", "a", "imported")] })
+  await world.popup({ type: "MINDBRIDGE_IMPORT", chats: [world.chatFor("chatgpt", "a", "imported")], restore: ["chatgpt:a"] })
   await settle()
 
   assert.equal(tab.view.visible, null)

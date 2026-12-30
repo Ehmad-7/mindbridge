@@ -120,7 +120,8 @@ globalThis.MindBridgeValidate = (() => {
       title: title.slice(0, LIMITS.title) || "Untitled",
 
       timestamp:
-        Number.isFinite(timestamp) && timestamp > 0 ? timestamp : Date.now(),
+        // (a future date would make an imported copy always "newer")
+        Number.isFinite(timestamp) && timestamp > 0 ? Math.min(timestamp, Date.now()) : Date.now(),
 
       messages
 

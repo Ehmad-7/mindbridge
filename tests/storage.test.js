@@ -28,8 +28,8 @@ const setup = (initial) => {
   const remove = (id) =>
     world.popup({ type: "MINDBRIDGE_DELETE_CHAT", platform: "chatgpt", conversationId: id })
 
-  const importChats = (ids) =>
-    world.popup({ type: "MINDBRIDGE_IMPORT", chats: ids.map(id => world.chatFor("chatgpt", id)) })
+  const importChats = (ids, options = {}) =>
+    world.popup({ type: "MINDBRIDGE_IMPORT", chats: ids.map(id => typeof id === "string" ? world.chatFor("chatgpt", id) : id), ...options })
 
   const ids = () => world.keys().map(k => k.split(":")[1])
 
@@ -199,36 +199,121 @@ test("restore lifts only that tombstone, only from a tab that has it open", asyn
 
 /* ========== Import ========== */
 
-test("import explicitly restores a deleted conversation", async () => {
+// a chat with a set time and length
+const version = (id, timestamp, texts, title = `Chat ${id}`) => ({
+  schemaVersion: "1.0", platform: "chatgpt", conversationId: id, title, timestamp,
+  messages: texts.map(content => ({ role: "user", content }))
+})
+
+test("import merges by default: other chats stay", async () => {
 
   const t = setup()
 
   await t.capture("a")
-  await t.remove("a")
 
-  const result = await t.importChats(["a", "b"])
+  const result = await t.importChats(["b", "c"])
 
-  assert.equal(result.imported, 2)
-  assert.deepEqual(t.ids(), ["a", "b"])
-  assert.deepEqual(t.world.tombstones(), [])
-  assert.equal((await t.capture("a")).saved, true)
+  assert.equal(result.added, 2)
+  assert.deepEqual(t.ids(), ["a", "b", "c"])
 
 })
 
-test("import keeps unrelated tombstones and drops in-flight captures", async () => {
+test("importing the same file twice changes nothing and makes no duplicates", async () => {
+
+  const t = setup()
+  const file = [version("a", 5, ["x"]), version("b", 5, ["y"]), version("a", 5, ["x"])]
+
+  assert.equal((await t.importChats(file)).added, 2)
+
+  const before = structuredClone(t.world.store)
+  const again = await t.importChats(file)
+
+  assert.deepEqual([again.added, again.updated, again.same], [0, 0, 2])
+  assert.deepEqual(t.world.store, before)
+
+})
+
+test("merge: a newer copy updates; an older or shorter one never overwrites", async () => {
+
+  const t = setup({ mindbridge_chats: [version("a", 10, ["1", "2"])] })
+
+  const messages = () => t.world.store.mindbridge_chats[0].messages.length
+
+  assert.equal((await t.importChats([version("a", 5, ["1", "2", "3"])])).kept, 1)
+  assert.equal((await t.importChats([version("a", 20, ["1"])])).kept, 1)
+  assert.equal(messages(), 2)
+
+  assert.equal((await t.importChats([version("a", 20, ["1", "2", "3"])])).updated, 1)
+  assert.equal(messages(), 3)
+  assert.deepEqual(t.ids(), ["a"])
+
+})
+
+test("a deleted chat is imported only when the user confirmed that chat", async () => {
+
+  for (const mode of ["merge", "replace"]) {
+
+    const t = setup()
+
+    await t.capture("a")
+    await t.capture("b")
+    await t.remove("a")
+    await t.remove("b")
+
+    const first = await t.importChats(["a", "b", "c"], { mode })
+
+    assert.equal(first.stillDeleted, 2)
+    assert.deepEqual(t.ids(), ["c"])
+    assert.deepEqual(t.world.tombstones(), ["chatgpt:a", "chatgpt:b"])
+
+    const second = await t.importChats(["a", "b", "c"], { mode, restore: ["chatgpt:a"] })
+
+    assert.equal(second.restored, 1)
+    assert.deepEqual(t.ids(), ["a", "c"])
+    assert.deepEqual(t.world.tombstones(), ["chatgpt:b"])
+    assert.equal((await t.capture("a")).saved, true)
+    assert.equal((await t.capture("b")).deleted, true)
+
+  }
+
+})
+
+test("replace: memory becomes the file; unrelated tombstones stay; in-flight captures drop", async () => {
 
   const t = setup()
 
   await t.capture("x")
   await t.remove("x")
+  await t.capture("old")
 
   const startedIn = t.generation()
 
-  await t.importChats(["a"])
+  const result = await t.importChats(["a"], { mode: "replace" })
 
+  assert.equal(result.removed, 1)
+  assert.deepEqual(t.ids(), ["a"])
   assert.deepEqual(t.world.tombstones(), ["chatgpt:x"])
   assert.equal((await t.capture("z", startedIn)).saved, false)
-  assert.equal((await t.capture("z")).saved, true)
+  assert.equal((await t.capture("old")).saved, true)
+
+})
+
+test("replace never leaves memory empty; bad options change nothing", async () => {
+
+  const t = setup()
+
+  await t.capture("a")
+  await t.capture("b")
+  await t.remove("b")
+
+  const before = structuredClone(t.world.store)
+
+  await assert.rejects(t.importChats(["b"], { mode: "replace" }))
+  await assert.rejects(t.importChats(["c"], { mode: "wipe" }))
+  await assert.rejects(t.importChats(["c"], { restore: "chatgpt:b" }))
+  await assert.rejects(t.importChats(["c"], { restore: [5] }))
+
+  assert.deepEqual(t.world.store, before)
 
 })
 

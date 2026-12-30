@@ -146,7 +146,7 @@ Message handlers (single listener)
 // from capture scripts, about the conversation open in their tab
 const captureHandlers = {
 
-  // asked before each read. A Clear Memory / import after this makes
+  // asked before each read. A Clear Memory / replace after this makes
   // the number stale, so a read in flight across it is dropped
   MINDBRIDGE_BEGIN_CAPTURE: () =>
     storage.getGeneration(),
@@ -176,7 +176,7 @@ const captureHandlers = {
       throw new Error("conversation is not open in this tab")
 
     // generation current when the capture began (stale if a
-    // Clear Memory / import happened since)
+    // Clear Memory / replace happened since)
     return storage.addChat(chat, message.generation)
 
   },
@@ -209,10 +209,24 @@ const pageHandlers = {
   MINDBRIDGE_CLEAR: () =>
     storage.clearChats(),
 
-  // Never replace memory with nothing or with malformed data:
-  // everything is validated before storage is touched
-  MINDBRIDGE_IMPORT: (message) =>
-    storage.importChats(validate.chats(message.chats)),
+  // Merges unless told to replace. Everything is validated before
+  // storage is touched.
+  MINDBRIDGE_IMPORT: (message) => {
+
+    const { mode = "merge", restore = [] } = message
+
+    if (mode !== "merge" && mode !== "replace")
+      throw new Error("invalid import mode")
+
+    if (!Array.isArray(restore) || !restore.every(key => typeof key === "string"))
+      throw new Error("invalid restore list")
+
+    return storage.importChats(
+      validate.chats(message.chats),
+      { mode, restore }
+    )
+
+  },
 
   MINDBRIDGE_MIGRATE: () =>
     storage.migrate(),

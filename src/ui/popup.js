@@ -724,7 +724,7 @@ document
             await loadChats()
 
             showStatus(
-              `${result.imported} chats imported`
+              `${result.added + result.updated + result.restored} chats imported`
             )
 
           }

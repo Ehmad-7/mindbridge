@@ -79,6 +79,8 @@ test("size limits: characters, messages, chats", () => {
   const big = chat({ messages: [{ role: "user", content: "x".repeat(LIMITS.chatCharacters) }] })
   assert.throws(() => Validate.chats(new Array(7).fill(big)), /file is too large/)
 
+  assert.ok(Validate.chat(chat({ timestamp: 8e15 })).timestamp <= Date.now())
+
   assert.equal(Validate.chat(chat({ title: "t".repeat(5000) })).title.length, LIMITS.title)
 
 })
